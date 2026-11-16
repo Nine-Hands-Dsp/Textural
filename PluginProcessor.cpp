@@ -110,8 +110,8 @@ static const char* const kLearnNames[TexturalAudioProcessor::kNumLearn] =
     "Time", "Size", "Overlap", "Regen", "Pitch", "Mix",
     "Time Random", "Size Random", "Overlap Random", "Regen Mix", "Pitch Random", "Reverse Random",
     "Reverb Mix", "Reverb Decay", "Filter", "Quantize", "Vibrato Rate", "Vibrato Depth",
-    "Reverse", "Mode", "Bypass (footswitch)", "Freeze", "Output Gain", "Output Mode",
-    "Trails", "Footswitch Hold Mode", "Preset Scroll Mute",
+    "Reverse", "Mode", "Bypass", "Freeze", "Output Gain", "Output Mode",
+    "Trails", "Bypass hold mode", "Preset Scroll Mute",
     "Tap Tempo", "Next Preset"
 };
 
@@ -207,11 +207,7 @@ void TexturalAudioProcessor::handleMidi (const MidiBuffer& midi)
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
-        if (m.isProgramChange())
-        {
-            pendingPreset = jlimit (0, kLastPreset, m.getProgramChangeNumber());   // 0 = Live too
-            continue;
-        }
+        if (m.isProgramChange()) continue;           // Program Change ignore (menu final)
         if (! m.isController()) continue;
 
         const int cc = m.getControllerNumber();
