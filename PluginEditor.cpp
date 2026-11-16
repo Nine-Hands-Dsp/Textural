@@ -727,22 +727,24 @@ PopupMenu TexturalAudioProcessorEditor::buildContextMenu (int learnIdx)
     PopupMenu factory;
     const int cur = proc.currentPreset.load();
     for (int i = 1; i <= TexturalAudioProcessor::kLastPreset; ++i)
-        factory.addItem (100 + i, proc.presetName (i), true, cur == i && userSlot == 0);
+        NineHandsMenu::addItem (factory, 100 + i, String (i) + ". " + String (proc.presetName (i)).trimCharactersAtStart ("0123456789 "), icoDot, true, cur == i && userSlot == 0);
     m.addSubMenu ("Factory presets", factory);
     NineHandsUserPresets::addMenus (m, "Textural", 200, 300, userSlot);
     m.addSeparator();
 
     PopupMenu midi;
     midi.addSectionHeader ("MIDI Learn");
-    for (int i = 0; i < TexturalAudioProcessor::kNumLearn; ++i)
-        midi.addItem (1000 + i, "Learn: " + String (TexturalAudioProcessor::learnName (i)) + "  (" + ccText (i) + ")", true, lt == i);
+    for (int i : { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 26, 27, 28, 25, 20 })
+    {
+        const String n (TexturalAudioProcessor::learnName (i));
+        NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + n.substring (0, 1) + n.substring (1).toLowerCase() + " (" + ccText (i) + ")",
+                                (i == 20 || i == 25) ? icoSwitch : icoMidi, true, lt == i);
+    }
     midi.addSeparator();
     midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
     midi.addItem (1201, "Clear all MIDI assignments");
     midi.addSeparator();
     NineHandsWindow::addMidiFootswitchMode (midi, ! proc.midiFsMomentary.load());
-    midi.addSeparator();
-    NineHandsWindow::addProgramChangeInfo (midi);
     m.addSubMenu ("MIDI", midi);
     m.addSeparator();
 
