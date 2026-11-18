@@ -18,7 +18,7 @@ FetchContent_MakeAvailable(JUCE)
 juce_add_plugin(Textural
     COMPANY_NAME                "NINE HANDS | DSP"
     PRODUCT_NAME                "Textural"
-    VERSION                     2.1.0
+    VERSION ${PROJECT_VERSION}
     PLUGIN_MANUFACTURER_CODE    Swga
     PLUGIN_CODE                 Txtl
     FORMATS                     VST3
