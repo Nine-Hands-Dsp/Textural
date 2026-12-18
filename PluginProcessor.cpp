@@ -704,6 +704,7 @@ void TexturalAudioProcessor::setStateInformation (const void* data, int size)
         const int hs[3] = { 493, 719, 958 };
         for (int k = 0; k < 3; ++k) if (uh > 0 && std::abs (uh - hs[k]) <= 2) idx = k;
         uiSizeIdx = jlimit (-1, 2, (int) state.getProperty ("uiSize", idx));
+        uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
         midiFsMomentary = (bool) state.getProperty ("midiFsMomentary", false);
         const int gl = (int) state.getProperty ("glow", 100);
         glowPct = (gl == 25 || gl == 50 || gl == 75) ? gl : 100;
