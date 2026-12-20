@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Textural VERSION 2.2.1 LANGUAGES C CXX)
+project(Textural VERSION 2.2.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JUCE)
 
 juce_add_plugin(Textural
-    COMPANY_NAME                "NINE HANDS | DSP"
+    COMPANY_NAME                "Nine Hands DSP"
     PRODUCT_NAME                "Textural"
     VERSION ${PROJECT_VERSION}
     PLUGIN_MANUFACTURER_CODE    Swga
