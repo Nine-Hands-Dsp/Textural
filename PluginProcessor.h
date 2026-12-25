@@ -101,7 +101,7 @@ public:
     void resetMidiMap();
 
     // UI
-    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, le temps de la session
     std::atomic<bool> midiFsMomentary { false };   // footswitch MIDI : false = latching (127 on / 0 off), true = bascule a chaque appui
     int prevBypassCC = 0;
     std::atomic<int> glowPct { 100 };     // Glow : intensite des halos des LEDs (25 / 50 / 75 / 100 %)
