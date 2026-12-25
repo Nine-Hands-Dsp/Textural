@@ -887,8 +887,7 @@ void TexturalAudioProcessorEditor::drawKnob (Graphics& g, int i, float angle)
     const Rectangle<float> dst (c.x - s * 0.5f, c.y - s * 0.5f, s, s);
     float m = std::fmod (angle, kCran); if (m < 0) m += kCran;
     const float ff = m / kCran * (float) nf;
-    const int f0 = (int) ff % nf, f1 = (f0 + 1) % nf;
-    const float fr = ff - std::floor (ff);
+    const int f0 = roundToInt (ff) % nf;   // position la plus proche (1 degre) : jamais deux images superposees
     const bool cached = knobCache[t][0].isValid();
     auto draw = [&] (int idx, float op)
     {
@@ -900,9 +899,9 @@ void TexturalAudioProcessorEditor::drawKnob (Graphics& g, int i, float angle)
         const float k = s / (float) px;
         g.drawImageTransformed (knobStrip[t], AffineTransform::translation (0.0f, (float) (-idx * px)).scaled (k).translated (dst.getX(), dst.getY()));
     };
-    // fondu entre deux positions voisines : mouvement continu
+    // une seule image a la fois : superposer deux positions assombrissait le potard et faisait bouger
+    // son ombre pendant la rotation (effet d'enfoncement)
     draw (f0, 1.0f);
-    draw (f1, fr);
     g.setOpacity (1.0f);
     const Image& ind = indexCache[t].isValid() ? indexCache[t] : knobIndex[t];
     const float ip = (float) ind.getWidth();

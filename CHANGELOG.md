@@ -1,5 +1,8 @@
 # Textural - historique des modifications
 
+## 2.4.1 (25 déc. 2026)
+- Potards : ils ne semblent plus s'enfoncer ni changer de hauteur pendant qu'on les tourne ; la couronne, l'ombre et la teinte restent stables à tous les angles.
+
 ## 2.4.0 (25 déc. 2026)
 - Grains transposés vers le haut (PITCH +12, +24, Pitch Random) nets et doux : plus de sifflements ni de sons métalliques parasites dans l'aigu.
 - Mode Layers : plus de risque de craquement ou de décrochage audio au moment où une nouvelle note est prise, même avec un petit buffer audio.
