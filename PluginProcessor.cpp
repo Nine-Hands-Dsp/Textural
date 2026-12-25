@@ -712,12 +712,13 @@ void TexturalAudioProcessor::getStateInformation (MemoryBlock& dest)
     state.setProperty ("loaded", snapshotToString (loadedSnapshot), nullptr);
     for (int i = 0; i < 8; ++i)
         state.setProperty ("user" + String (i + 1), snapshotToString (userPresets[(size_t) i]), nullptr);
-    if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
+    if (auto xml = state.createXml()) { ownSize.save (*xml); copyXmlToBinary (*xml, dest); }
 }
 
 void TexturalAudioProcessor::setStateInformation (const void* data, int size)
 {
     auto xml = getXmlFromBinary (data, size);
+    if (xml != nullptr) ownSize.load (*xml);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     auto state = ValueTree::fromXml (*xml);
 

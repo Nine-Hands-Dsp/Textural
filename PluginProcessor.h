@@ -6,6 +6,7 @@
 #include "Effects.h"
 #include <map>
 #include "NineHandsPresets.h"
+#include "NineHandsSize.h"
 
 //==============================================================================
 //  Textural (NINE HANDS | DSP) - granular synth engine pedal, VST3
@@ -100,7 +101,7 @@ public:
     void resetMidiMap();
 
     // UI
-    std::atomic<int> uiSizeIdx { -1 };    // taille choisie au menu pour ce projet (0..2), -1 = taille par defaut choisie
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     std::atomic<bool> midiFsMomentary { false };   // footswitch MIDI : false = latching (127 on / 0 off), true = bascule a chaque appui
     int prevBypassCC = 0;
     std::atomic<int> glowPct { 100 };     // Glow : intensite des halos des LEDs (25 / 50 / 75 / 100 %)

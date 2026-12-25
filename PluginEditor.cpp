@@ -53,7 +53,8 @@ TexturalAudioProcessorEditor::TexturalAudioProcessorEditor (TexturalAudioProcess
     if (auto* c = getConstrainer()) c->setFixedAspectRatio (kW / kH);
     hostLock.setLimits (roundToInt (kDefaultH * kW / kH), kDefaultH, roundToInt (kMaxH * kW / kH), kMaxH);
     setOpaque (true);
-    setHeightKeepingAspect (sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), kNumSizes)));   // taille du projet, sinon taille par defaut
+    // taille de la fenetre : celle choisie pour elle (enregistree avec le projet), sinon la taille par defaut
+    sizeKeeper.open (*this, WigaWindowSize::file (JucePlugin_Name), proc.ownSize, { { 60, sizeHeight (0) }, { 75, sizeHeight (1) }, { 100, sizeHeight (2) } }, kMaxH, [this] (int h) { setHeightKeepingAspect (h); });
     rebuildCaches();
     startTimerHz (30);
 }
@@ -586,7 +587,7 @@ void TexturalAudioProcessorEditor::timerCallback()
     // moteur logiciel, caches, chien de garde (anti-gel v2)
     if (getPeer() != lastPeer || now - lastRendererCheckMs > 1000.0) { lastRendererCheckMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
-    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), kNumSizes)); }, [this] (int h) { setHeightKeepingAspect (h); });
+    sizeKeeper.tick();
     if (now - lastGlowReadMs > 3000.0)       // Glow intensity : commun a toutes les fenetres (jamais dans paint)
     {
         lastGlowReadMs = now;
@@ -808,9 +809,7 @@ PopupMenu TexturalAudioProcessorEditor::buildContextMenu (int learnIdx)
     NineHandsMenu::addItem (m, 1300, "Tempo Sync (DAW)", icoSettings, true, proc.tempoSync.load());
     m.addSeparator();
 
-    const char* names[kNumSizes] = { "60 %", "75 %", "100 %" };
-    const int heights[kNumSizes] = { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    m.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, kNumSizes, names, heights, getHeight()));
+    m.addSubMenu ("Plugin Size", sizeKeeper.menu());
     m.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (proc.glowPct.load()));
     return m;
 }
@@ -824,9 +823,7 @@ void TexturalAudioProcessorEditor::showMenu (int learnIdx)
         if (safe == nullptr || r == 0 || r == 9001 || safe->userPresets.handle (r)) return;
         auto& ed = *safe;
         auto& pr = ed.proc;
-        int inst = pr.uiSizeIdx.load();
-        const int sz = NineHandsWindow::handleSize (r, JucePlugin_Name, kNumSizes, inst);
-        if (sz >= 0) { pr.uiSizeIdx = inst; ed.setHeightKeepingAspect (sizeHeight (sz)); return; }
+        if (ed.sizeKeeper.handle (r)) return;
         if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name)) { pr.glowPct = pc; ed.repaint(); ed.say ("Glow " + String (pc) + " %"); return; }
         if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) pr.midiFsMomentary = r == NineHandsWindow::idMomentary;
         else if (r > 100 && r <= 100 + TexturalAudioProcessor::kLastPreset) pr.selectPreset (r - 100);
