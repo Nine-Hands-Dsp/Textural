@@ -5,6 +5,7 @@
 #include "GranularEngine.h"
 #include "Effects.h"
 #include <map>
+#include "NineHandsPresets.h"
 
 //==============================================================================
 //  Textural (NINE HANDS | DSP) - granular synth engine pedal, VST3
@@ -66,6 +67,15 @@ public:
     juce::String presetName (int index) const;
     std::atomic<int> currentPreset { 0 };
 
+    // presets du dossier choisi (NineHandsPresets.h), en plus des positions de la pédale
+    bool isFolderPreset() const { return onFolder; }                 // dernier preset chargé = un preset du dossier
+    juce::String folderPresetLine() const { return presets.line (isPresetModified() ? NineHandsPresets::editedIndex : NineHandsPresets::userIndex, 0, [] (int) { return juce::String(); }); }
+    std::atomic<int> presetCounter { 0 };                            // +1 à chaque preset chargé : la fenêtre affiche son nom tout de suite
+    void writePreset (juce::XmlElement&) const;
+    void readPreset (const juce::XmlElement&);
+    NineHandsPresets::Library presets { JucePlugin_Name, [this] (juce::XmlElement& x) { writePreset (x); }, [this] (const juce::XmlElement& x) { readPreset (x); },
+                                        [this] { loadedSnapshot = takeSnapshot(); onFolder = true; ++presetCounter; }, [] (NineHandsPresets::Library& l) { l.importSlots (l.appData().getChildFile ("Textural").getChildFile ("UserPresets.xml")); } };
+
     // tap tempo (thread-safe)
     void tap();
     std::atomic<float> tapBpm { 0.0f };
@@ -94,7 +104,6 @@ public:
     std::atomic<bool> midiFsMomentary { false };   // footswitch MIDI : false = latching (127 on / 0 off), true = bascule a chaque appui
     int prevBypassCC = 0;
     std::atomic<int> glowPct { 100 };     // Glow : intensite des halos des LEDs (25 / 50 / 75 / 100 %)
-    std::atomic<int> uiHeight { 0 };      // 0 = pas de taille sauvegardée pour cette instance -> taille par défaut des nouvelles fenêtres
     bool isFrozen() const       { return engine.frozen.load(); }
     int  activeLayers() const   { return engine.layersActive.load(); }
 
@@ -115,6 +124,7 @@ private:
 
     std::array<std::map<juce::String, float>, 8> userPresets;
     std::map<juce::String, float> liveSnapshot, loadedSnapshot;
+    bool onFolder = false;
 
     // Anti-gel v2 (NINE HANDS | DSP): MIDI CC values queued by the audio thread (index = ccMap() entry),
     // sent to the host by the processor timer (60 Hz, message thread)

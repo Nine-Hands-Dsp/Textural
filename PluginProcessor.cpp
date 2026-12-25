@@ -1,5 +1,4 @@
 #include "PluginProcessor.h"
-#include "NineHandsFolder.h"
 #include "PluginEditor.h"
 
 using namespace juce;
@@ -463,7 +462,7 @@ void TexturalAudioProcessor::selectPreset (int index)
     index = jlimit (0, kLastPreset, index);
     if (index == 0) index = kLivePreset;
     const int prev = currentPreset.load();
-    if (isLive (prev) && ! isLive (index)) liveSnapshot = takeSnapshot();      // remember live mode settings
+    if (! onFolder && isLive (prev) && ! isLive (index)) liveSnapshot = takeSnapshot();      // remember live mode settings
 
     if (isLive (index)) applySnapshot (liveSnapshot);
     else if (index >= kExtraPreset) applySnapshot (factorySnapshot (index - 1));          // not on the pedal slots
@@ -471,6 +470,7 @@ void TexturalAudioProcessor::selectPreset (int index)
 
     loadedSnapshot = takeSnapshot();
     currentPreset = index;
+    onFolder = false; ++presetCounter;
     if (value (PID::presetMute) > 0.5f) clearRequested = true;
     updateHostDisplay (ChangeDetails().withProgramChanged (true));
 }
@@ -495,7 +495,25 @@ void TexturalAudioProcessor::savePresetTo (int slot)
     userPresets[(size_t) slot - 1] = takeSnapshot();
     loadedSnapshot = takeSnapshot();
     currentPreset = slot;
+    onFolder = false; ++presetCounter;
     saveUserPresetFile();
+}
+
+// presets du dossier : les réglages du son (ni bypass, ni réglages généraux de la pédale)
+void TexturalAudioProcessor::writePreset (XmlElement& x) const
+{
+    for (auto& id : presetParamIDs)
+        if (auto* p = apvts.getParameter (id)) x.setAttribute (id, (double) p->convertFrom0to1 (p->getValue()));
+}
+
+void TexturalAudioProcessor::readPreset (const XmlElement& x)
+{
+    if (! onFolder && isLive (currentPreset.load())) liveSnapshot = takeSnapshot();      // remember live mode settings
+    auto s = takeSnapshot();
+    for (auto& [id, v] : s)
+        if (x.hasAttribute (id)) v = apvts.getParameter (id)->convertTo0to1 ((float) x.getDoubleAttribute (id));
+    applySnapshot (s);
+    if (value (PID::presetMute) > 0.5f) clearRequested = true;
 }
 
 void TexturalAudioProcessor::resetPresetToFactory (int slot)
@@ -515,7 +533,7 @@ void TexturalAudioProcessor::resetAllPresets()
 
 bool TexturalAudioProcessor::isPresetModified() const
 {
-    if (isLive (currentPreset.load())) return false;
+    if (! onFolder && isLive (currentPreset.load())) return false;
     for (auto& [id, v] : loadedSnapshot)
         if (std::abs (apvts.getParameter (id)->getValue() - v) > 0.004f) return true;
     return false;
@@ -666,12 +684,14 @@ void TexturalAudioProcessor::getStateInformation (MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("preset", currentPreset.load(), nullptr);
-    state.setProperty ("uiSize", uiSizeIdx.load(), nullptr);
+    state.setProperty ("folderPreset", onFolder, nullptr);
+    presets.store (state);
+    for (auto* old : { "uiSize", "uiHeight" }) state.removeProperty (old, nullptr);
     state.setProperty ("midiFsMomentary", midiFsMomentary.load(), nullptr);
     state.setProperty ("glow", glowPct.load(), nullptr);
     for (int i = 0; i < kNumLearn; ++i)
         state.setProperty ("cc_" + learnId (i), ccAssign[i].load(), nullptr);
-    state.setProperty ("live", snapshotToString (isLive (currentPreset.load()) ? takeSnapshot() : liveSnapshot), nullptr);
+    state.setProperty ("live", snapshotToString (! onFolder && isLive (currentPreset.load()) ? takeSnapshot() : liveSnapshot), nullptr);
     state.setProperty ("loaded", snapshotToString (loadedSnapshot), nullptr);
     for (int i = 0; i < 8; ++i)
         state.setProperty ("user" + String (i + 1), snapshotToString (userPresets[(size_t) i]), nullptr);
@@ -697,14 +717,9 @@ void TexturalAudioProcessor::setStateInformation (const void* data, int size)
     loadedSnapshot = stringToSnapshot (state.getProperty ("loaded").toString());
     currentPreset  = jlimit (0, kLastPreset, (int) state.getProperty ("preset", kLivePreset));
     if (currentPreset.load() == 0) currentPreset = kLivePreset;
+    onFolder = (bool) state.getProperty ("folderPreset", false);
+    presets.restore (state, onFolder ? NineHandsPresets::userIndex : 0);
     {
-        const int uh = (int) state.getProperty ("uiHeight", 0);   // 0 = aucune taille sauvegardée pour cette instance
-        uiHeight = uh > 0 ? jlimit (493, 1437, uh) : 0;
-        int idx = -1;                                             // ancien projet : sa hauteur si c'est une des trois tailles du menu
-        const int hs[3] = { 493, 719, 958 };
-        for (int k = 0; k < 3; ++k) if (uh > 0 && std::abs (uh - hs[k]) <= 2) idx = k;
-        uiSizeIdx = jlimit (-1, 2, (int) state.getProperty ("uiSize", idx));
-        uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
         midiFsMomentary = (bool) state.getProperty ("midiFsMomentary", false);
         const int gl = (int) state.getProperty ("glow", 100);
         glowPct = (gl == 25 || gl == 50 || gl == 75) ? gl : 100;
@@ -718,6 +733,7 @@ void TexturalAudioProcessor::setStateInformation (const void* data, int size)
     }
     if (untouched) resetMidiMap();   // ancienne table d'usine jamais modifiée (< 1.3.1) -> plus aucune assignation
     apvts.replaceState (state);
+    ++presetCounter;
 }
 
 AudioProcessorEditor* TexturalAudioProcessor::createEditor() { return new TexturalAudioProcessorEditor (*this); }

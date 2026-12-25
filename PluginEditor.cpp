@@ -1,6 +1,4 @@
 #include "PluginEditor.h"
-#include "NineHandsUserPresets.h"
-#include "WigaWindowSize.h"
 #include "Layout.h"
 
 using namespace juce;
@@ -344,10 +342,10 @@ void TexturalAudioProcessorEditor::mouseDown (const MouseEvent& e)
     }
     else if (pressedHit == Hit::PillPrev || pressedHit == Hit::PillName || pressedHit == Hit::PillNext)
     {
-        statusMs = -1.0e9;                                // la ligne d'etat ne bloque pas : la barre de presets revient
+        statusMs = -1.0e9;                                // la ligne d'etat ne bloque pas les clics
         statusMsg.clear();
-        if (pressedHit == Hit::PillPrev)      proc.previousPreset();
-        else if (pressedHit == Hit::PillNext) proc.nextPreset();
+        if (pressedHit == Hit::PillPrev)      stepPreset (-1);
+        else if (pressedHit == Hit::PillNext) stepPreset (1);
         else                                  showPresetMenu();
         pressedHit = Hit::None;
     }
@@ -487,6 +485,22 @@ void TexturalAudioProcessorEditor::timerCallback()
         }
     }
 
+    // un reglage bouge par l'automation ou un autre controleur : la ligne d'etat le montre aussi
+    {
+        int moved = 0, knob = -1, layerIdx = 0;
+        for (int l = 0; l < 4; ++l)
+            for (int k = 0; k < 6; ++k)
+            {
+                const auto id = knobParamID ((Layer) l, k);
+                if (id.isEmpty()) continue;
+                const float v = proc.value (id);
+                if (std::abs (v - lastKnob[l][k]) > 1.0e-4f) { lastKnob[l][k] = v; ++moved; knob = k; layerIdx = l; }
+            }
+        const bool loaded = proc.presetCounter.load() != lastPresetCounter;      // preset charge : son nom, pas un reglage
+        if (watching && ! loaded && dragKnob < 0 && (moved == 1 || moved == 2)) showKnob (knob, knobParamID ((Layer) layerIdx, knob));
+        watching = true;
+    }
+
     // MIDI Learn
     {
         const int learned = proc.lastLearned.exchange (-1);
@@ -504,7 +518,7 @@ void TexturalAudioProcessorEditor::timerCallback()
         else if (learnMsgShown)
         {
             learnMsgShown = false;
-            statusMs = now - 2200.0;
+            statusMs = -1.0e9;
         }
     }
 
@@ -542,6 +556,7 @@ void TexturalAudioProcessorEditor::timerCallback()
     // moteur logiciel, caches, chien de garde (anti-gel v2)
     if (getPeer() != lastPeer || now - lastRendererCheckMs > 1000.0) { lastRendererCheckMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
+    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), kNumSizes)); }, [this] (int h) { setHeightKeepingAspect (h); });
     if (now - lastGlowReadMs > 3000.0)       // Glow intensity : commun a toutes les fenetres (jamais dans paint)
     {
         lastGlowReadMs = now;
@@ -566,19 +581,12 @@ void TexturalAudioProcessorEditor::timerCallback()
     auto changed = [] (float& drawn, float v, float eps = 0.002f) { if (std::abs (drawn - v) < eps) return false; drawn = v; return true; };
     const Layer layer = currentLayer();
 
-    // potards : angle et flou de mouvement (longueur du flou = angle parcouru pendant l'image)
+    // potards : toujours nets (aucun flou de mouvement)
     for (int i = 0; i < 6; ++i)
     {
         const float a = kKnobA0 + (kKnobA1 - kKnobA0) * knobValue (layer, i);
-        if (! anglesInit) shownAngle[i] = a;
-        const float t = std::abs (a - shownAngle[i]) / kCran;
         shownAngle[i] = a;
-        const float lvl = jlimit (0.0f, 1.6f, (t - 0.15f) / 0.6f);
-        blurLevel[i] = lvl > blurLevel[i] ? lvl : blurLevel[i] * 0.6f;   // montee immediate, retombee x 0,6
-        if (blurLevel[i] < 0.02f) blurLevel[i] = 0.0f;
-        const bool c1 = changed (drawnKnob[i], a, 0.05f);
-        const bool c2 = changed (drawnBlur[i], blurLevel[i], 0.01f);
-        if (c1 || c2) askRepaint (zone (layout::knobPos[i], layout::knobS * 0.5f));
+        if (changed (drawnKnob[i], a, 0.05f)) askRepaint (zone (layout::knobPos[i], layout::knobS * 0.5f));
     }
     anglesInit = true;
 
@@ -602,6 +610,11 @@ void TexturalAudioProcessorEditor::timerCallback()
         drawnPressed = pressedHit;
     }
 
+    if (const int pc = proc.presetCounter.load(); pc != lastPresetCounter)       // preset charge : son nom tout de suite
+    {
+        lastPresetCounter = pc;
+        if (! learnMsgShown) { statusMs = -1.0e9; statusMsg.clear(); }
+    }
     {
         String txt; float alpha = 0.0f;
         if (! statusLineState (txt, alpha)) { txt.clear(); alpha = 0.0f; }
@@ -647,7 +660,7 @@ float TexturalAudioProcessorEditor::statusLedAmount (Layer layer) const
     return on;
 }
 
-// ligne d'etat : apparait des qu'un reglage bouge, reste ~2,5 s apres le dernier mouvement puis s'efface en fondu
+// ligne d'etat : apparait des qu'un reglage bouge, reste ~2,5 s apres le dernier mouvement puis le nom du preset revient (sans fondu)
 bool TexturalAudioProcessorEditor::statusLineState (String& txt, float& alpha) const
 {
     const bool isMsg = statusMsg.isNotEmpty();
@@ -656,18 +669,18 @@ bool TexturalAudioProcessorEditor::statusLineState (String& txt, float& alpha) c
     const bool turning = dragKnob >= 0 && dragKnob == statusKnob;
     if (learnMsgShown) { txt = statusMsg; alpha = 1.0f; return true; }
     alpha = 1.0f;
-    if (! turning)
-    {
-        if (age < 0.0 || age > 2800.0) return false;
-        if (age < 120.0) alpha = (float) (age / 120.0);
-        else if (age > 2500.0) alpha = (float) (1.0 - (age - 2500.0) / 300.0);
-    }
+    if (! turning && (age < 0.0 || age > 2500.0)) return false;
     txt = isMsg ? statusMsg : proc.describe (statusParam);
-    return true;
+    return txt.isNotEmpty();                        // jamais d'ecran vide
 }
 
 String TexturalAudioProcessorEditor::presetLine (Colour& dot) const
 {
+    if (proc.isFolderPreset())
+    {
+        dot = Colours::transparentBlack;
+        return (presetScrollMode ? String (CharPointer_UTF8 ("\xe2\x96\xb8 ")) : String()) + proc.folderPresetLine();
+    }
     const int cur = proc.currentPreset.load();
     String name = proc.presetName (cur).toUpperCase();
     if (cur >= 1 && cur <= 8)
@@ -686,21 +699,37 @@ String TexturalAudioProcessorEditor::presetLine (Colour& dot) const
 }
 
 //==============================================================================
+// positions de la pedale (Live compris), puis presets du dossier
+void TexturalAudioProcessorEditor::stepPreset (int delta)
+{
+    userPresets.step (delta, proc.isFolderPreset() ? NineHandsPresets::userIndex : proc.currentPreset.load() - 1, TexturalAudioProcessor::kLastPreset, [this] (int i) { proc.selectPreset (i + 1); });
+}
+
+void TexturalAudioProcessorEditor::say (const String& s)
+{
+    showMessage (s);
+    lastPresetCounter = proc.presetCounter.load();
+}
+
 void TexturalAudioProcessorEditor::showPresetMenu()
 {
     PopupMenu m;
     m.setLookAndFeel (&menuLnf);
-    m.addSectionHeader ("Presets");
-    const int cur = proc.currentPreset.load();
+    Colour dot;
+    NineHandsMenu::addHeader (m, menuLnf.f, NineHandsMenu::icoPreset, Colour (0xff00d060), "Presets", presetLine (dot));
+    const int cur = proc.isFolderPreset() ? -1 : proc.currentPreset.load();
     for (int i = 1; i <= TexturalAudioProcessor::kLastPreset; ++i)
     {
         if (i == TexturalAudioProcessor::kExtraPreset) m.addSeparator();
-        m.addItem (100 + i, proc.presetName (i), true, cur == i);
+        NineHandsMenu::addItem (m, 100 + i, proc.presetName (i), NineHandsMenu::icoDot, true, cur == i);
     }
+    m.addSeparator();
+    userPresets.add (m, folderIndex());
     SafePointer<TexturalAudioProcessorEditor> safe (this);
-    m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (zone (layout::pill))), [safe] (int r)
+    m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, localAreaToGlobal (zone (layout::pill))), [safe] (int r)
     {
-        if (safe != nullptr && r > 100) safe->proc.selectPreset (r - 100);
+        if (safe == nullptr || r == 0 || safe->userPresets.handle (r)) return;
+        if (r > 100) safe->proc.selectPreset (r - 100);
     });
 }
 
@@ -710,7 +739,7 @@ PopupMenu TexturalAudioProcessorEditor::buildContextMenu (int learnIdx)
     PopupMenu m;
     m.setLookAndFeel (&menuLnf);
     const int lt = proc.learnTarget.load();
-    auto ccText = [this] (int i) { const int cc = proc.ccAssign[i].load(); return cc >= 0 ? "CC " + String (cc) : String ("not assigned"); };
+    auto ccText = [this] (int i) { const int cc = proc.ccAssign[i].load(); return cc >= 0 ? "CC " + String (cc) : String ("Not Assigned"); };
     const Colour accent (0xff00d060);
     if (learnIdx >= 0)
     {
@@ -719,17 +748,17 @@ PopupMenu TexturalAudioProcessorEditor::buildContextMenu (int learnIdx)
         addHeader (m, menuLnf.f, icoKnob, accent, name, "MIDI: " + ccText (learnIdx));
         m.addItem (1000 + learnIdx, "MIDI Learn: " + name, true, lt == learnIdx);
         m.addItem (1100 + learnIdx, "Clear MIDI: " + name, proc.ccAssign[learnIdx].load() >= 0);
-        m.addItem (1200, "Cancel MIDI learn", lt >= 0);
+        m.addItem (1200, "Cancel MIDI Learn", lt >= 0);
         return m;
     }
 
-    addHeader (m, menuLnf.f, icoPedal, accent, "Textural", "Granular synth  v" + String (JucePlugin_VersionString));
+    addHeader (m, menuLnf.f, icoPedal, accent, "Textural", "Granular Synth  v" + String (JucePlugin_VersionString));
     PopupMenu factory;
-    const int cur = proc.currentPreset.load();
+    const int cur = proc.isFolderPreset() ? -1 : proc.currentPreset.load();
     for (int i = 1; i <= TexturalAudioProcessor::kLastPreset; ++i)
-        NineHandsMenu::addItem (factory, 100 + i, String (i) + ". " + String (proc.presetName (i)).trimCharactersAtStart ("0123456789 "), icoDot, true, cur == i && userSlot == 0);
-    m.addSubMenu ("Factory presets", factory);
-    NineHandsUserPresets::addMenus (m, "Textural", 200, 300, userSlot);
+        NineHandsMenu::addItem (factory, 100 + i, String (i) + ". " + String (proc.presetName (i)).trimCharactersAtStart ("0123456789 "), icoDot, true, cur == i);
+    m.addSubMenu ("Factory Presets", factory);
+    userPresets.add (m, folderIndex());
     m.addSeparator();
 
     PopupMenu midi;
@@ -741,8 +770,8 @@ PopupMenu TexturalAudioProcessorEditor::buildContextMenu (int learnIdx)
                                 (i == 20 || i == 25) ? icoSwitch : icoMidi, true, lt == i);
     }
     midi.addSeparator();
-    midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
-    midi.addItem (1201, "Clear all MIDI assignments");
+    midi.addItem (1200, "Cancel MIDI Learn", lt >= 0);
+    midi.addItem (1201, "Clear All MIDI Assignments");
     midi.addSeparator();
     NineHandsWindow::addMidiFootswitchMode (midi, ! proc.midiFsMomentary.load());
     m.addSubMenu ("MIDI", midi);
@@ -750,8 +779,8 @@ PopupMenu TexturalAudioProcessorEditor::buildContextMenu (int learnIdx)
 
     const char* names[kNumSizes] = { "60 %", "75 %", "100 %" };
     const int heights[kNumSizes] = { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    m.addSubMenu ("Plugin size", NineHandsWindow::sizeMenu (JucePlugin_Name, kNumSizes, names, heights, getHeight()));
-    m.addSubMenu ("Glow intensity", NineHandsWindow::glowMenu (proc.glowPct.load()));
+    m.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, kNumSizes, names, heights, getHeight()));
+    m.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (proc.glowPct.load()));
     return m;
 }
 
@@ -761,17 +790,15 @@ void TexturalAudioProcessorEditor::showMenu (int learnIdx)
     SafePointer<TexturalAudioProcessorEditor> safe (this);
     m.showMenuAsync (PopupMenu::Options().withMousePosition(), [safe] (int r)
     {
-        if (safe == nullptr || r == 0 || r == 9001) return;
+        if (safe == nullptr || r == 0 || r == 9001 || safe->userPresets.handle (r)) return;
         auto& ed = *safe;
         auto& pr = ed.proc;
         int inst = pr.uiSizeIdx.load();
         const int sz = NineHandsWindow::handleSize (r, JucePlugin_Name, kNumSizes, inst);
         if (sz >= 0) { pr.uiSizeIdx = inst; ed.setHeightKeepingAspect (sizeHeight (sz)); return; }
-        if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name)) { pr.glowPct = pc; ed.repaint(); return; }
+        if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name)) { pr.glowPct = pc; ed.repaint(); ed.say ("Glow " + String (pc) + " %"); return; }
         if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) pr.midiFsMomentary = r == NineHandsWindow::idMomentary;
-        else if (r > 100 && r <= 100 + TexturalAudioProcessor::kLastPreset) { pr.selectPreset (r - 100); ed.userSlot = 0; }
-        else if (r > 200 && r < 210) { if (NineHandsUserPresets::load (pr, "Textural", r - 200)) ed.userSlot = r - 200; }
-        else if (r > 300 && r < 310) { if (NineHandsUserPresets::save (pr, "Textural", r - 300)) ed.userSlot = r - 300; }
+        else if (r > 100 && r <= 100 + TexturalAudioProcessor::kLastPreset) pr.selectPreset (r - 100);
         else if (r >= 1000 && r < 1000 + TexturalAudioProcessor::kNumLearn)
             pr.learnTarget.store (pr.learnTarget.load() == r - 1000 ? -1 : r - 1000);
         else if (r >= 1100 && r < 1100 + TexturalAudioProcessor::kNumLearn) pr.ccAssign[r - 1100].store (-1);
@@ -801,9 +828,8 @@ void TexturalAudioProcessorEditor::drawLed (Graphics& g, Point<float> c, const I
     if (amt > 0.003f) { g.setOpacity (amt); g.drawImage (on, r); g.setOpacity (1.0f); }
 }
 
-// potard : corps periodique (10 crans -> 36 images sur 36 degres) + index qui tourne ; flou de mouvement
-// net -> flou partiel (0,6 cran) -> flou complet (un cran, plafonne a 60 %) selon la vitesse
-void TexturalAudioProcessorEditor::drawKnob (Graphics& g, int i, float angle, float blur)
+// potard : corps periodique (10 crans -> 36 images sur 36 degres) + index qui tourne, toujours net
+void TexturalAudioProcessorEditor::drawKnob (Graphics& g, int i, float angle)
 {
     const int t = i == 4 ? 1 : 0;
     const Image& strip = knobStrip[t];
@@ -828,31 +854,15 @@ void TexturalAudioProcessorEditor::drawKnob (Graphics& g, int i, float angle, fl
     // image nette (fondu entre deux positions voisines pour un mouvement continu)
     draw (f0, 1.0f);
     draw (f1, fr);
-    if (blur > 0.0f)
-    {
-        draw (nf + f0, jmin (1.0f, blur));
-        if (blur > 1.0f) draw (2 * nf, jmin (0.6f, blur - 1.0f));
-    }
     g.setOpacity (1.0f);
-    // index (creme) : tourne avec le potard ; en mouvement, quelques positions moyennees
+    // index (creme) : tourne avec le potard
     const Image& ind = knobIndex[t];
     const float k = s / (float) px;
     auto placeAt = [&] (float aDeg)
     {
         return AffineTransform::translation (-px * 0.5f, -px * 0.5f).scaled (k).rotated (degreesToRadians (aDeg)).translated (c.x, c.y);
     };
-    if (blur <= 0.0f) g.drawImageTransformed (ind, placeAt (angle));
-    else
-    {
-        const int n = 4;
-        const float span = jmin (blur, 1.0f) * kCran * 0.6f;
-        for (int j = 0; j < n; ++j)
-        {
-            g.setOpacity (1.0f / (float) (j + 1));
-            g.drawImageTransformed (ind, placeAt (angle - span * (float) j / (float) (n - 1)));
-        }
-        g.setOpacity (1.0f);
-    }
+    g.drawImageTransformed (ind, placeAt (angle));
 }
 
 void TexturalAudioProcessorEditor::drawPill (Graphics& g)
@@ -868,40 +878,37 @@ void TexturalAudioProcessorEditor::drawPill (Graphics& g)
     g.drawRoundedRectangle (r.reduced (0.4f), rad, 0.8f);
 
     String status; float a = 0.0f;
-    if (! statusLineState (status, a)) a = 0.0f;
-    const float pa = 1.0f - a;
+    if (! statusLineState (status, a)) status.clear();
     const Font f (FontOptions (medFace).withPointHeight (23.0f));   // Poppins Medium 23 unites (barre de Strong Pickle)
     const float aw = 34.0f;
-    if (pa > 0.0f)
+    auto arrow = [&] (Rectangle<float> ar, bool left, bool hot)
     {
-        auto arrow = [&] (Rectangle<float> ar, bool left, bool hot)
-        {
-            Path p; const auto cc = ar.getCentre(); const float sz = 5.5f;
-            if (left) p.addTriangle (cc.x + sz * 0.6f, cc.y - sz, cc.x + sz * 0.6f, cc.y + sz, cc.x - sz * 0.8f, cc.y);
-            else      p.addTriangle (cc.x - sz * 0.6f, cc.y - sz, cc.x - sz * 0.6f, cc.y + sz, cc.x + sz * 0.8f, cc.y);
-            g.setColour ((hot ? Colours::white : kCream.withAlpha (0.6f)).withMultipliedAlpha (pa));
-            g.fillPath (p);
-        };
-        arrow (r.withWidth (aw), true, hover == Hit::PillPrev);
-        arrow (r.withTrimmedLeft (r.getWidth() - aw), false, hover == Hit::PillNext);
-        Colour dot;
-        const auto line = presetLine (dot);
-        if (! dot.isTransparent())
-        {
-            const float dr = 4.2f, dx = r.getX() + aw + 8.0f;
-            g.setColour (dot.withMultipliedAlpha (pa));
-            g.fillEllipse (dx - dr, r.getCentreY() - dr, dr * 2.0f, dr * 2.0f);
-        }
-        g.setFont (f);
-        g.setColour (kCream.withAlpha ((hover == Hit::PillName ? 1.0f : 0.92f) * pa));
-        g.drawFittedText (line, r.reduced (aw + 14.0f, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
-    }
-    if (a > 0.0f)
+        Path p; const auto cc = ar.getCentre(); const float sz = 5.5f;
+        if (left) p.addTriangle (cc.x + sz * 0.6f, cc.y - sz, cc.x + sz * 0.6f, cc.y + sz, cc.x - sz * 0.8f, cc.y);
+        else      p.addTriangle (cc.x - sz * 0.6f, cc.y - sz, cc.x - sz * 0.6f, cc.y + sz, cc.x + sz * 0.8f, cc.y);
+        g.setColour (hot ? Colours::white : kCream.withAlpha (0.6f));
+        g.fillPath (p);
+    };
+    arrow (r.withWidth (aw), true, hover == Hit::PillPrev);
+    arrow (r.withTrimmedLeft (r.getWidth() - aw), false, hover == Hit::PillNext);
+    if (status.isNotEmpty())                                   // la ligne d'etat remplace le nom du preset entre les fleches
     {
         g.setFont (f);
-        g.setColour (kCream.withAlpha (a));
-        g.drawFittedText (status.toUpperCase(), r.reduced (rad, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
+        g.setColour (kCream);
+        g.drawFittedText (status.toUpperCase(), r.reduced (aw, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
+        return;
     }
+    Colour dot;
+    const auto line = presetLine (dot);
+    if (! dot.isTransparent())
+    {
+        const float dr = 4.2f, dx = r.getX() + aw + 8.0f;
+        g.setColour (dot);
+        g.fillEllipse (dx - dr, r.getCentreY() - dr, dr * 2.0f, dr * 2.0f);
+    }
+    g.setFont (f);
+    g.setColour (kCream.withAlpha (hover == Hit::PillName ? 1.0f : 0.92f));
+    g.drawFittedText (line, r.reduced (aw + 14.0f, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
 }
 
 void TexturalAudioProcessorEditor::paint (Graphics& g)
@@ -937,7 +944,7 @@ void TexturalAudioProcessorEditor::paint (Graphics& g)
     drawLed (g, layout::ledPos, ledOff[cBlue], ledOn[cBlue], st);
 
     for (int i = 0; i < 6; ++i)
-        drawKnob (g, i, anglesInit ? shownAngle[i] : kKnobA0 + (kKnobA1 - kKnobA0) * knobValue (layer, i), blurLevel[i]);
+        drawKnob (g, i, anglesInit ? shownAngle[i] : kKnobA0 + (kKnobA1 - kKnobA0) * knobValue (layer, i));
 
     // footswitch enfonce : bouton assombri tant qu'on appuie (fonctionnement d'Echoflex)
     if (pressedHit == Hit::Footswitch)

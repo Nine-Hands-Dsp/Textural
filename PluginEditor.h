@@ -8,7 +8,7 @@
 //  Textural (NINE HANDS | DSP) v2 : pedale simple, fond 1235 x 1800 px (tools/make_art.py, FINAL=1).
 //  Repere du plugin : 617,5 x 900 unites (Layout.h). Fenetre 493 px (« 60 % ») / 719 / 958, jusqu'a 150 %.
 //  Dessine par le plugin : serigraphie vectorielle (textes, filets, arc du PITCH, graduations, titre, symboles
-//  des modes, logo), potards (corps periodique a 10 crans + index, flou de mouvement), LEDs (photo fournie),
+//  des modes, logo), potards (corps periodique a 10 crans + index, toujours nets), LEDs (photo fournie),
 //  halos (reglage Glow), footswitch enfonce, pastille presets / ligne d'etat.
 //  Couches secondaires (comme maintenir les boutons de la pedale) :
 //    Ctrl  + glisser un potard -> couche REVERSE   (ou appui long sur REVERSE pour verrouiller)
@@ -63,9 +63,11 @@ private:
 public:
     juce::PopupMenu buildContextMenu (int learnIdx = -1);   // menu clic droit (aussi pour l'outil de controle des menus)
 private:
-    int userSlot = 0;                      // preset utilisateur charge (1..9), 0 = aucun
     double lastGlowReadMs = 0.0;
     void showPresetMenu();
+    void stepPreset (int delta);
+    void say (const juce::String&);                        // message bref a la place du nom du preset
+    int  folderIndex() const { return proc.isFolderPreset() && ! proc.isPresetModified() ? NineHandsPresets::userIndex : NineHandsPresets::editedIndex; }
     int  learnIndexAt (const juce::MouseEvent&) const;
     void setHeightKeepingAspect (int h);
     void setParam (const juce::String& id, float normalised);
@@ -85,7 +87,7 @@ private:
     // dessin
     void buildPrint();
     void drawPrint (juce::Graphics&);
-    void drawKnob (juce::Graphics&, int i, float value, float blur);
+    void drawKnob (juce::Graphics&, int i, float angle);
     void drawLed (juce::Graphics&, juce::Point<float> c, const juce::Image& off, const juce::Image& on, float amt);
     void drawGlow (juce::Graphics&, const juce::Image& img, juce::Rectangle<float> r, float amt);
     void drawPill (juce::Graphics&);
@@ -101,6 +103,8 @@ private:
     juce::Path printPath, titlePath, linePath, halfPath, starPath, ringPath;
     NineHandsMenu::MenuLnf menuLnf;
     NineHandsWindow::HostLock hostLock;    // fenetre du DAW : jamais sous 60 %, jamais au-dela de 150 %
+    NineHandsWindow::SizeKeeper sizeKeeper;
+    NineHandsPresets::Menus userPresets { proc.presets, *this, [this] (const juce::String& s) { say (s); } };
 
     int cacheW = 0, cacheH = 0;
     float cacheScale = 0.0f, forcedScale = 0.0f;
@@ -122,18 +126,20 @@ private:
     double presetScrollUntil = 0;
     Hit   hover = Hit::None;
 
-    int statusKnob = -1;
+    int statusKnob = -1, lastPresetCounter = 0;
+    float lastKnob[4][6] {};                               // derniers reglages vus (toutes les couches des potards)
+    bool  watching = false;
     juce::String statusParam, statusMsg;
     double statusMs = -1.0e9, lastMidiSeen = 0;
     bool learnMsgShown = false;
     double phase = 0;
 
-    // animation des potards : angle affiche, niveau de flou
-    float shownAngle[6] {}, blurLevel[6] {};
+    // animation des potards : angle affiche
+    float shownAngle[6] {};
     bool  anglesInit = false;
 
     // dernier etat dessine (on ne redessine que ce qui change)
-    float drawnKnob[6] = { -9, -9, -9, -9, -9, -9 }, drawnBlur[6] = { -1, -1, -1, -1, -1, -1 };
+    float drawnKnob[6] = { -9, -9, -9, -9, -9, -9 };
     float drawnReverse = -1, drawnMode = -1, drawnLed = -1, drawnStatusAlpha = -1;
     int   drawnModeCol = -1, drawnGlow = -1;
     juce::String drawnStatus, drawnPreset;
