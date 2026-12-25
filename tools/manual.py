@@ -14,7 +14,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHOTS, OUT = sys.argv[1], sys.argv[2]
-VERSION = "2.0.0"
+VERSION = "2.4.0"
 TMP = os.path.join(ROOT, "tools", "manual_assets"); os.makedirs(TMP, exist_ok=True)
 FONTS = os.path.join(ROOT, "assets", "fonts")
 for n, f in (("Pop", "Poppins-Regular"), ("PopL", "Poppins-Light"), ("PopM", "Poppins-Medium"), ("PopB", "Poppins-Bold"),
@@ -123,7 +123,7 @@ def table(rows, widths, header=True, small=False):
 # ---------- textes (identiques au code livre) ----------
 INTRO = ["<b>TEXTURAL</b> est un plugin NINE HANDS | DSP. Il enregistre ce que vous jouez et le reconstruit à partir de minuscules tranches de son, les <b>grains</b> : nappes scintillantes, cascades d'octaves, rythmes glitchés, voix de synthé polyphoniques ou guitare jouée à l'envers, dans une seule pédale.",
          "Trois modes de capture (Delay, Auto Freeze, Layers), six potards principaux, une seconde couche de paramètres cachés (comme en maintenant les boutons de la pédale), une reverb plate modulée, un double filtre résonant, un vibrato, huit emplacements de presets et un pilotage MIDI complet par MIDI Learn.",
-         "Le visuel est un design original NINE HANDS | DSP : coque blanc cassé imprimée d'un motif de particules, potards crantés noirs et PITCH orange. Textural n'est pas affilié à / ; « Textures » ne sert qu'à décrire la pédale dont il s'inspire."]
+         "Le visuel est un design original NINE HANDS | DSP : coque blanc cassé imprimée d'un motif de particules, potards crantés noirs et PITCH orange."]
 INST = [("Windows", "Cliquez sur le bouton <b>Télécharger Windows</b> de la page GitHub Nine-Hands-Dsp/Textural (il donne toujours la dernière version), décompressez <b>Textural-VST3-Windows.zip</b> et copiez le dossier <b>Textural.vst3</b> dans <b>C:\\Program Files\\Common Files\\VST3</b>."),
         ("macOS", "Cliquez sur <b>Télécharger macOS</b>, décompressez <b>Textural-VST3-macOS.zip</b> et copiez <b>Textural.vst3</b> dans <b>~/Bibliothèque/Audio/Plug-Ins/VST3</b>. Si macOS le bloque, tapez <b>xattr -cr ~/Library/Audio/Plug-Ins/VST3/Textural.vst3</b> dans le Terminal. Le binaire est universel (Apple Silicon et Intel)."),
         ("Reaper", "Options &gt; Préférences &gt; Plug-ins &gt; VST &gt; <b>Re-scan</b>. Le plugin apparaît sous le nom <b>Textural (NINE HANDS | DSP)</b>. Pour le piloter avec des footswitchs et pédales d'expression MIDI, la piste doit recevoir le MIDI du contrôleur (par exemple la M-Vave Chocolate Plus).")]
@@ -150,7 +150,7 @@ CTL = [["Potard", "Delay", "Auto Freeze", "Layers"],
        ["REGEN", "Réinjection · 0 – 98 %", "Réinjection (aucune pendant le gel)", "Déclin · 0,1 s – ∞"],
        ["PITCH", "−24 … +24 demi-tons, cran central", "idem", "idem"],
        ["MIX", "Sec → tout granulaire · particules au-delà de 75 %", "idem", "idem"]]
-KNOB_TXT = ["Potards : glisser vers le haut / le bas (Maj = réglage fin), molette, double-clic = valeur par défaut, clic droit = MIDI Learn. La course va du premier au dernier point de repère (270°). La couronne crantée tourne avec l'index, avec un flou de mouvement quand on tourne vite."]
+KNOB_TXT = ["Potards : glisser vers le haut / le bas (Maj = réglage fin), molette, double-clic = valeur par défaut, clic droit = MIDI Learn. La course va du premier au dernier point de repère (270°). La couronne crantée, le chapeau et l'index tournent ensemble et restent nets."]
 REV_TXT = ["Cliquez sur la LED <b>REVERSE</b> : Textural rejoue votre guitare <b>à l'envers, phrase par phrase</b>, comme un reverse delay. SIZE règle la longueur des phrases (0,25 à 2 s), TIME l'attente avant leur lecture, et le paramètre caché <b>Reverse Random</b> le mélange entre guitare à l'envers et grains à l'endroit (10 à 100 %). Les phrases se fondent l'une dans l'autre sur 20 % de leur durée, calées en phase : aucun clic ni décrochage. En mode Layers, REVERSE inverse les grains de chaque voix.",
            "<b>LED MODE</b> : elle prend la couleur du symbole du mode actif (vert, orange, rouge) et clignote quand le son est gelé."]
 FS = ["<b>Footswitch</b> : il bascule dès l'appui et le bouton s'assombrit tant qu'on appuie. Sans Trails, l'effet s'éteint en fondu et son buffer est vidé.",
@@ -169,10 +169,11 @@ EXTRAS = ["<b>Particules</b> : au-delà de 75 %, MIX projette un nuage de grains
           "<b>Diffuseur</b> : quand OVERLAP est élevé, un réseau de filtres passe-tout fond les grains en un nuage lisse.",
           "<b>Grains calés en phase</b> : quand il y a peu de grains, chaque nouveau grain est décalé de ±12 ms au plus pour s'aligner sur les autres : une note tenue garde un niveau régulier.",
           "<b>Bande et ping-pong</b> : le filtre colore les répétitions, Vibrato Depth ajoute du pleurage, et en sortie stéréo les répétitions rebondissent de gauche à droite.",
-          "<b>Voix analogiques</b> : en Layers, chaque voix dérive légèrement et passe dans une saturation douce."]
+          "<b>Voix analogiques</b> : en Layers, chaque voix dérive légèrement et passe dans une saturation douce.",
+          "<b>Grains transposés propres</b> : à +12 et +24 demi-tons, les grains restent nets et doux, sans sifflements ni sons métalliques parasites dans l'aigu."]
 MIDI = ["Toutes les commandes se pilotent depuis un contrôleur MIDI (footswitchs, pédales d'expression). <b>Aucun CC n'est assigné d'office</b> : clic droit sur une commande (le potard dans la couche active, les LEDs REVERSE et MODE, le footswitch, la flèche ▶ de la barre de presets) &gt; <b>MIDI Learn</b>, puis bougez la pédale ou appuyez sur le bouton. La ligne d'état affiche <b>MIDI LEARN · &lt;nom&gt;</b> puis confirme, par ex. <b>TIME = CC 64</b>. <b>Clear MIDI</b> retire une assignation ; le sous-menu <b>MIDI</b> liste les 29 commandes (dont Freeze et Tap Tempo) et <b>Clear all MIDI assignments</b> les efface toutes. Les assignations sont sauvegardées avec le projet.",
-        "<b>Program Change 1 à 8</b> : emplacements de la pédale (2 = Live) ; <b>9</b> : Slow Attack Soundtrack. Tous les paramètres sont aussi automatisables dans le DAW."]
-WIN = ["Textural utilise le format pédale simple de NINE HANDS | DSP : la fenêtre montre la pédale seule, plein cadre (visuel de 1235 × 1800 px), textes, graduations et logo dessinés en vectoriel, nets à toutes les tailles. Elle s'ouvre à <b>60 %</b> et ne peut jamais être réduite en dessous. Clic droit &gt; <b>Plugin size</b> : 60 %, 75 % ou 100 %, « (default) » indiquant la taille par défaut ; <b>Default size (new windows)</b> choisit la taille d'ouverture de toutes les nouvelles fenêtres. Le coin en bas à droite agrandit jusqu'à 150 %. Les menus clic droit s'ouvrent à l'endroit du clic.",
+        "<b>Program Change 1 à 8</b> : emplacements de la pédale (2 = Live) ; <b>9</b> : Slow Attack Soundtrack ; <b>10</b> : Stutter Pad ; <b>11</b> : Sub Octave Ripple. Tous les paramètres sont aussi automatisables dans le DAW."]
+WIN = ["Textural utilise le format pédale simple de NINE HANDS | DSP : la fenêtre montre la pédale seule, plein cadre (visuel de 1235 × 1800 px), textes, graduations et logo dessinés en vectoriel, nets à toutes les tailles. Elle s'ouvre à <b>60 %</b> et ne peut jamais être réduite en dessous. Clic droit &gt; <b>Plugin size</b> : 60 %, 75 % ou 100 %, « (default) » indiquant la taille par défaut ; <b>Default size (new windows)</b> choisit la taille d'ouverture de toutes les nouvelles fenêtres. Le coin en bas à droite agrandit jusqu'à 150 %. Les menus clic droit s'ouvrent à l'endroit du clic. Clic droit &gt; <b>Tempo Sync (DAW)</b> : en Delay et en Auto Freeze, TIME passe par les valeurs de notes du tempo du projet (1/32 à la ronde, pointées et triolets compris, entre 50 ms et 2 s) ; la ligne d'état affiche la valeur, par ex. <i>TIME 1/8 · 250 MS</i>.",
        "La <b>barre de presets</b> et la <b>ligne d'état</b> partagent la même pastille. Au repos : ◀ / ▶ = preset précédent / suivant, clic sur le nom = liste des presets, point vert (1-4) ou rouge (5-8), « * » quand le preset est modifié. Dès qu'un réglage bouge (souris, molette, automation, MIDI), la ligne d'état prend sa place et affiche la valeur en direct (par ex. <i>SIZE 102 MS</i>), le mode, le tempo ou le MIDI Learn ; 2,5 s après le dernier mouvement, la barre de presets revient. Un clic sur la pastille la fait revenir tout de suite."]
 PRE = ["À l'ouverture, Textural charge le preset 1 (Sea Synth). Clic droit &gt; <b>Save current settings to preset</b> enregistre vos réglages dans un emplacement ; <b>Reset current preset / all presets to factory</b> rend les réglages d'usine. <b>2 · Live</b> garde vos réglages courants, potards, LEDs et paramètres cachés compris : quittez-le et revenez-y, tout est comme vous l'avez laissé."]
 PRE_DESC = {1: "Synthé granulaire polyphonique ondulant : quatre voix désaccordées, montée douce, vibrato lent, passe-bas chaleureux. Jouez des accords et laissez-les sonner.",
@@ -182,7 +183,9 @@ PRE_DESC = {1: "Synthé granulaire polyphonique ondulant : quatre voix désaccor
             6: "Votre guitare à l'envers, phrase par phrase, dans une large reverb. Jouez lentement ; SIZE règle la longueur des phrases.",
             7: "Nappe à l'octave inférieure avec vibrato de violoncelle, qui gonfle après chaque note. Notes seules dans le médium.",
             8: "Synthé granulaire en Layers sous une pluie de particules et d'éclats inversés. Arpèges et harmoniques ; MIX dose la poussière.",
-            9: "Nappe lente une quinte plus bas, montée de 587 ms, déclin de 17,8 s. Hors emplacements : liste des presets du DAW, barre de presets ou Program Change 9."}
+            9: "Nappe lente une quinte plus bas, montée de 587 ms, déclin de 17,8 s. Hors emplacements : liste des presets du DAW, barre de presets ou Program Change 9.",
+            10: "Tranches courtes rejouées en rythme, façon bégaiement, tenues par la reverb. Riffs en notes détachées ; Time Random dose le désordre. Program Change 10.",
+            11: "Répétitions une octave plus bas qui ondulent et s'enfoncent à chaque passage. Notes seules et lignes graves. Program Change 11."}
 TIPS = ["Dans Reaper, placez Textural <b>après</b> votre simulateur d'ampli (Ampire puis Impulse) pour des nappes propres, ou <b>avant</b> pour des textures saturées.",
         "En Layers, montez REGEN au-delà de 3 h pour que les voix tiennent : quatre accords grattés donnent une nappe à quatre voix. Un TIME long transforme une note pincée en note jouée à l'archet.",
         "Des grains très courts, nombreux et sans hasard sonnent comme un modulateur en anneau : ajoutez un peu de Size ou d'Overlap Random pour casser cette sonnerie.",
@@ -190,8 +193,8 @@ TIPS = ["Dans Reaper, placez Textural <b>après</b> votre simulateur d'ampli (Am
         "Avec une 7 cordes en Sol, PITCH à +12 éclaircit les nappes sans perdre l'attaque des notes graves."]
 TECH = [["Format", "VST3 (Windows 64 bits, macOS universel)"], ["Canaux", "Entrée mono ou stéréo, sortie stéréo"],
         ["Buffers", "Buffer granulaire de 12 s, 4 buffers de couches de 2,6 s"], ["Grains", "Jusqu'à 160 grains simultanés, interpolation Hermite 4 points"],
-        ["Reverb", "Plate de Dattorro modulée, 0,4 s – 60 s, puis infinie"], ["Filtre", "Double LP / HP 4 pôles résonant"], ["Latence", "0 échantillon"],
-        ["MIDI", "MIDI Learn sur 29 commandes (rien d'assigné par défaut), Program Change 1-9"],
+        ["Reverb", "Plate modulée, 0,4 s – 60 s, puis infinie"], ["Filtre", "Double LP / HP 4 pôles résonant"], ["Latence", "0 échantillon"],
+        ["MIDI", "MIDI Learn sur 29 commandes (rien d'assigné par défaut), Program Change 1-11"],
         ["Fenêtre", "Plugin size 60 % / 75 % / 100 %, jusqu'à 150 %, jamais sous 60 % ; Glow 25 / 50 / 75 / 100 % ; anti-gel v2 sous Windows"],
         ["Version", VERSION]]
 
@@ -236,7 +239,7 @@ f.append(wt)
 f.append(PageBreak())
 f.append(P("12. Presets", "h1")); f += [P(x) for x in PRE]
 cards = []
-for slot in (1, 3, 4, 5, 6, 7, 8, 9):
+for slot in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11):
     p_ = PRESETS[slot]; v = p_["v"]
     name = p_["name"].split(" ", 1)[1] if slot <= 8 else p_["name"]
     label = ("%d · %s" % (slot, name)) if slot <= 8 else ("+ · %s" % name)

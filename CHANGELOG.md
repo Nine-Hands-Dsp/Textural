@@ -1,5 +1,15 @@
 # Textural - historique des modifications
 
+## 2.4.0 (25 déc. 2026)
+- Grains transposés vers le haut (PITCH +12, +24, Pitch Random) nets et doux : plus de sifflements ni de sons métalliques parasites dans l'aigu.
+- Mode Layers : plus de risque de craquement ou de décrochage audio au moment où une nouvelle note est prise, même avec un petit buffer audio.
+- Changement de mode (Delay, Auto Freeze, Layers) sans clic : le son du mode précédent s'efface en douceur.
+- Même son et même réponse des réglages à 44,1, 48, 88,2 ou 96 kHz.
+- Nouveau : clic droit > Tempo Sync (DAW). En Delay et en Auto Freeze, TIME suit le tempo du projet par valeurs de notes (1/32 à la ronde, pointées et triolets) ; la ligne d'état affiche la valeur, par ex. TIME 1/8 · 250 ms.
+- Deux presets d'usine en plus, dans la liste des presets et en Program Change 10 et 11 : Stutter Pad et Sub Octave Ripple.
+- Potards et LEDs aux bords nets à toutes les tailles de fenêtre, y compris à 60 % et avec la mise à l'échelle de Windows (125 / 150 %).
+- Paramètre « Freeze (Hold) » renommé avec une majuscule à chaque mot.
+
 ## 2.3.0 (25 déc. 2026)
 - Presets dans un dossier : Load User Preset, Save User Preset et Preset Folder (clic sur la barre de presets ou clic droit) enregistrent et chargent autant de presets que voulu dans le dossier choisi, sous-dossiers compris. Un dossier par pédale, ou un seul pour toutes les pédales.
 - Les anciens presets User 1 à 9 sont repris automatiquement dans ce dossier.

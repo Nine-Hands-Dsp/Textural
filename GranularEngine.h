@@ -18,7 +18,9 @@
 //     when OVERLAP is minimal, so consecutive grains always overlap -> no gaps;
 //   - reversed grains use equal-power fades and only read audio that is already
 //     recorded (never cross the write head) -> click-free, drop-out free reverse;
-//   - 4-point Hermite interpolation; slight stereo decorrelation per grain;
+//   - 4-point Hermite interpolation; grains pitched up read band-limited copies of
+//     the recording (one per octave), so +12 / +24 stay clean, without aliasing;
+//   - slight stereo decorrelation per grain;
 //   - random "sowing" (position / size / spacing / pitch) to avoid comb ringing.
 //  Feedback: delay feedback + granular feedback (REGEN, REGEN MIX), toned by the
 //  filter knob, soft-limited, ping-pong in stereo, tape wow from vibrato depth.
@@ -39,6 +41,7 @@ struct EngineParams
     float   mix         = 0.5f;      // MIX above 75 % sprays particle grains
     float   cutoff      = 0.5f;      // filter knob, also colours the regenerated repeats
     float   vibDepth    = 0.0f;      // vibrato depth, also adds tape wow to the repeats
+    float   timeSec     = 0.0f;      // > 0 : delay time imposed by the DAW tempo (TEMPO SYNC)
 };
 
 class GranularEngine
@@ -57,6 +60,22 @@ public:
 private:
     static constexpr int kMaxGrains = 160;
     static constexpr int kLayers    = 4;
+    static constexpr int kBands     = 3;     // full band, half band (up to +12), quarter band (up to +24)
+
+    // 8th-order Butterworth low-pass (4 biquads), used to write the band-limited copies
+    struct Biquad
+    {
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+        inline float tick (float x) { const float y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; }
+        void reset() { z1 = z2 = 0; }
+    };
+    struct LowPass8
+    {
+        Biquad s[4];
+        void design (double fc, double sr);
+        inline float tick (float x) { for (auto& b : s) x = b.tick (x); return x; }
+        void reset() { for (auto& b : s) b.reset(); }
+    };
 
     struct Grain
     {
@@ -70,6 +89,8 @@ private:
         float  gL = 1, gR = 1;
         float  amp = 1;
         int    stream = 0;            // 0 = grains, 1 = REVERSE echo stream, 2 = particles
+        int    band = 0;              // band-limited copy read by the grain (follows its speed)
+        float  fade = 1.0f, fadeStep = 0.0f;   // quick fade-out (mode change) instead of a cut
     };
 
     struct Layer
@@ -82,7 +103,8 @@ private:
         double spawnCounter = 0;
         uint64_t order = 0;
         float  drift = 0;             // tiny per-voice detune (analog synth feel)
-        std::vector<float> L, R;
+        int    copyPos = -1;          // >= 0 : recording finished, copy in progress (spread over a few blocks)
+        std::vector<float> L[kBands], R[kBands];
     };
 
     inline float rnd()   { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return (float) (seed & 0xFFFFFF) / 16777216.0f; }
@@ -96,6 +118,15 @@ private:
         else if (t > 1.0f - taper) w = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * (1.0f - t) / taper);
         return equalPower ? std::sqrt (w) : w;
     }
+    static inline int bandFor (double rate) { const double r = std::abs (rate); return r <= 1.06 ? 0 : (r <= 2.02 ? 1 : 2); }
+    const float* src (int source, int band, int ch) const
+    {
+        if (source < 0) return ch == 0 ? bufL[(size_t) band].data() : bufR[(size_t) band].data();
+        const auto& l = layers[(size_t) source];
+        return ch == 0 ? l.L[(size_t) band].data() : l.R[(size_t) band].data();
+    }
+    int srcLen (int source) const { return source < 0 ? bufLen : (int) layers[(size_t) source].L[0].size(); }
+
     static inline float hermite (const float* b, int len, double pos)
     {
         const double fl = std::floor (pos);
@@ -123,7 +154,9 @@ private:
     double alignToPrevious (const Grain& fresh, int fadeLen, double minShift, double maxShift, float& corrOut);
 
     double sr = 44100;
-    std::vector<float> bufL, bufR;
+    float  rs = 1.0f;                 // 44.1 kHz / sample rate : smoothing speeds independent of the rate
+    std::vector<float> bufL[kBands], bufR[kBands];
+    LowPass8 aaL[kBands], aaR[kBands];
     int    bufLen = 1, writePos = 0;
     std::array<Grain, kMaxGrains> grains;
     std::array<Layer, kLayers> layers;

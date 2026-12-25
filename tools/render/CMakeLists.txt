@@ -14,7 +14,7 @@ juce_add_binary_data(TexturalData SOURCES
   ${W}/assets/fonts/Poppins-Bold.ttf ${W}/assets/fonts/Poppins-Medium.ttf ${W}/assets/NineHands_Logo_Black.svg)
 juce_add_console_app(TexturalRender PRODUCT_NAME "TexturalRender")
 juce_generate_juce_header(TexturalRender)
-target_sources(TexturalRender PRIVATE main.cpp ${W}/PluginProcessor.cpp ${W}/PluginEditor.cpp ${W}/GranularEngine.cpp)
+target_sources(TexturalRender PRIVATE main.cpp ${W}/PluginProcessor.cpp ${W}/PluginEditor.cpp ${W}/GranularEngine.cpp ${W}/WindowMinSize.cpp)
 target_include_directories(TexturalRender PRIVATE ${W})
 target_compile_definitions(TexturalRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_ALSA=0 JUCE_JACK=0
   JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XSHM=0 JucePlugin_Name="Textural" JucePlugin_Build_VST3=0

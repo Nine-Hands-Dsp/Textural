@@ -95,8 +95,11 @@ private:
     TexturalAudioProcessor& proc;
     juce::Image background, bgCache;
     juce::Image knobStrip[2], knobIndex[2];
+    // potards et LEDs reduits une fois a leur taille physique (timer) puis dessines a 1:1 : bords nets
+    juce::Image knobCache[2][36], indexCache[2];
     enum { cCyan, cGreen, cOrange, cRed, cBlue, cNumLed };
-    juce::Image ledOn[cNumLed], ledOff[cNumLed];
+    juce::Image ledOn[cNumLed], ledOff[cNumLed], ledOnC[cNumLed], ledOffC[cNumLed];
+    float paintPhys = 0.0f;           // echelle physique relevee dans paint (lecture seule)
     juce::Image glowRev, glowMode[3], glowStatus;
     juce::Typeface::Ptr boldFace, medFace;
     std::unique_ptr<juce::Drawable> logo;

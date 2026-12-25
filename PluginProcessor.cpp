@@ -29,7 +29,7 @@ AudioProcessorValueTreeState::ParameterLayout TexturalAudioProcessor::createLayo
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { PID::mode, 1 }, "Mode",
                                                    StringArray { "Delay", "Auto Freeze", "Layers" }, 0));
     toggle (PID::bypass, "Bypass", false);
-    toggle (PID::freeze, "Freeze (hold)", false);
+    toggle (PID::freeze, "Freeze (Hold)", false);
 
     knob (PID::timeRnd,    "Time Random",    0.15f);
     knob (PID::sizeRnd,    "Size Random",    0.15f);
@@ -187,6 +187,8 @@ void TexturalAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     wetBuffer.setSize (2, jmax (1, samplesPerBlock));
     recBuffer.setSize (2, jmax (1, samplesPerBlock));
     lpCoef = 1.0f - std::exp (-MathConstants<float>::twoPi * 15000.0f / (float) sampleRate);
+    rs     = (float) (44100.0 / sampleRate);
+    dcCoef = std::exp (-MathConstants<float>::twoPi * 3.5f / (float) sampleRate);   // DC blocker at 3.5 Hz whatever the rate
     preAmt.reset (sampleRate, 0.1); diffAmt.reset (sampleRate, 0.1);
     for (auto* s : { &wetG, &dryG, &rvMix, &outGain })
         s->reset (sampleRate, 0.03);
@@ -272,6 +274,11 @@ void TexturalAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffe
 
     // overlap knob moved after a tap -> OVERLAP takes control again
     const float ov = rv (raw.overlap);
+
+    // DAW tempo (TEMPO SYNC)
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto bpm = pos->getBpm()) hostBpm.store ((float) *bpm, std::memory_order_relaxed);
     if (tapSpacing.load() > 0.0f && std::abs (ov - overlapAtTap.load()) > 0.003f) tapSpacing = 0.0f;
 
     if (clearRequested.exchange (false)) { engine.reset(); reverb.reset(); preReverb.reset(); diffuser.reset(); vibrato.reset(); filter.reset(); }
@@ -302,6 +309,8 @@ void TexturalAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffe
     ep.mix        = rv (raw.mix);
     ep.cutoff     = rv (raw.cutoff);
     ep.vibDepth   = rv (raw.vibDepth);
+    if (tempoSync.load (std::memory_order_relaxed) && ep.mode != Mode::Layers)
+        ep.timeSec = Map::syncSeconds (ep.time, hostBpm.load (std::memory_order_relaxed));
 
     // bypass without trails: fade out, then mute and clear
     const bool processFx = engaged || trails || engageFade > 0.0f;
@@ -360,8 +369,8 @@ void TexturalAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffe
 
         float wL = wl[i], wR = wr[i];
         // DC blocker + gentle 15 kHz top-end smoothing (pitched-up grains stay sweet)
-        const float yL = wL - dcXL + 0.9995f * dcL; dcXL = wL; dcL = yL;
-        const float yR = wR - dcXR + 0.9995f * dcR; dcXR = wR; dcR = yR;
+        const float yL = wL - dcXL + dcCoef * dcL; dcXL = wL; dcL = yL;
+        const float yR = wR - dcXR + dcCoef * dcR; dcXR = wR; dcR = yR;
         lpL += lpCoef * (yL - lpL); lpR += lpCoef * (yR - lpR);
         wL = lpL; wR = lpR;
         diffuser.process (wL, wR, diffAmt.getNextValue());
@@ -373,7 +382,7 @@ void TexturalAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffe
         }
         // wet-bus level control (keeps dense / regenerating textures musical)
         const float wpk = jmax (std::abs (wL), std::abs (wR));
-        wetEnv += (wpk > wetEnv ? 0.01f : 0.00008f) * (wpk - wetEnv);
+        wetEnv += (wpk > wetEnv ? 0.01f : 0.00008f) * rs * (wpk - wetEnv);
         const float agc = wetEnv > 0.4f ? 0.4f / wetEnv : 1.0f;
         wL *= agc; wR *= agc;
         const float wg = wetG.getNextValue();
@@ -639,6 +648,13 @@ String TexturalAudioProcessor::describe (const String& id) const
     auto pc   = [] (float x) { return String (roundToInt (x * 100.0f)) + "%"; };
     auto onoff = [] (float x) { return x > 0.5f ? String ("ON") : String ("OFF"); };
 
+    if (id == PID::time && m != Mode::Layers && tempoSync.load())
+    {
+        const char* nm = nullptr;
+        const float s = Map::syncSeconds (v, hostBpm.load(), &nm);
+        if (s > 0.0f && nm != nullptr) return "TIME " + String (nm) + " · " + secs (s);
+        return "TIME " + secs (Map::timeSeconds (v, m)) + " (NO TEMPO)";
+    }
     if (id == PID::time)    return (m == Mode::Layers ? "ATTACK " : "TIME ") + secs (Map::timeSeconds (v, m));
     if (id == PID::size)    return "SIZE " + secs (Map::sizeSeconds (v, m));
     if (id == PID::overlap) return "OVERLAP " + String (roundToInt (Map::overlapCount (v))) + (tapSpacing.load() > 0 ? " (TAP)" : "");
@@ -689,6 +705,7 @@ void TexturalAudioProcessor::getStateInformation (MemoryBlock& dest)
     for (auto* old : { "uiSize", "uiHeight" }) state.removeProperty (old, nullptr);
     state.setProperty ("midiFsMomentary", midiFsMomentary.load(), nullptr);
     state.setProperty ("glow", glowPct.load(), nullptr);
+    state.setProperty ("tempoSync", tempoSync.load(), nullptr);
     for (int i = 0; i < kNumLearn; ++i)
         state.setProperty ("cc_" + learnId (i), ccAssign[i].load(), nullptr);
     state.setProperty ("live", snapshotToString (! onFolder && isLive (currentPreset.load()) ? takeSnapshot() : liveSnapshot), nullptr);
@@ -721,6 +738,7 @@ void TexturalAudioProcessor::setStateInformation (const void* data, int size)
     presets.restore (state, onFolder ? NineHandsPresets::userIndex : 0);
     {
         midiFsMomentary = (bool) state.getProperty ("midiFsMomentary", false);
+        tempoSync       = (bool) state.getProperty ("tempoSync", false);
         const int gl = (int) state.getProperty ("glow", 100);
         glowPct = (gl == 25 || gl == 50 || gl == 75) ? gl : 100;
     }

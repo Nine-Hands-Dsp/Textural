@@ -99,7 +99,21 @@ Rectangle<int> TexturalAudioProcessorEditor::zone (Rectangle<float> r) const
 float TexturalAudioProcessorEditor::physicalScale() const
 {
     if (forcedScale > 0.0f) return forcedScale;
-    return jlimit (1.0f, 4.0f, (float) Component::getApproximateScaleFactorForComponent (this));
+    // echelle relevee dans paint (fiable sous Windows a 125 / 150 %), sinon estimation du composant
+    const float s = paintPhys > 0.0f ? paintPhys : (float) Component::getApproximateScaleFactorForComponent (this);
+    return jlimit (1.0f, 4.0f, s);
+}
+
+namespace
+{
+    // reduction sans crenelage : par moitiés successives, puis a la taille exacte
+    Image fitImage (Image im, int w, int h)
+    {
+        w = jmax (1, w); h = jmax (1, h);
+        while (im.getWidth() > 2 * w && im.getHeight() > 2 * h)
+            im = im.rescaled (im.getWidth() / 2, im.getHeight() / 2, Graphics::highResamplingQuality);
+        return im.rescaled (w, h, Graphics::highResamplingQuality);
+    }
 }
 
 // fond + serigraphie vectorielle composes une fois par taille / echelle (constructeur et timer, jamais dans paint)
@@ -121,6 +135,22 @@ void TexturalAudioProcessorEditor::rebuildCaches (float sc)
         drawPrint (g);
     }
     bgCache = im;
+
+    // potards (36 positions nettes) et index a la taille physique
+    const int kp = roundToInt (layout::knobS * (float) ph / kH);
+    for (int t = 0; t < 2; ++t)
+    {
+        if (! knobStrip[t].isValid()) continue;
+        for (int f = 0; f < layout::knobFrames; ++f)
+            knobCache[t][f] = fitImage (knobStrip[t].getClippedImage ({ 0, f * layout::knobPx, layout::knobPx, layout::knobPx }), kp, kp);
+        if (knobIndex[t].isValid()) indexCache[t] = fitImage (knobIndex[t], kp, kp);
+    }
+    const int lp = roundToInt (layout::ledS * (float) ph / kH);
+    for (int c = 0; c < cNumLed; ++c)
+    {
+        if (ledOn[c].isValid())  ledOnC[c]  = fitImage (ledOn[c], lp, lp);
+        if (ledOff[c].isValid()) ledOffC[c] = fitImage (ledOff[c], lp, lp);
+    }
     repaint();
 }
 
@@ -581,7 +611,7 @@ void TexturalAudioProcessorEditor::timerCallback()
     auto changed = [] (float& drawn, float v, float eps = 0.002f) { if (std::abs (drawn - v) < eps) return false; drawn = v; return true; };
     const Layer layer = currentLayer();
 
-    // potards : toujours nets (aucun flou de mouvement)
+    // potards : couronne, chapeau, index et ombre tournent ensemble, nets (sans flou de mouvement)
     for (int i = 0; i < 6; ++i)
     {
         const float a = kKnobA0 + (kKnobA1 - kKnobA0) * knobValue (layer, i);
@@ -775,6 +805,7 @@ PopupMenu TexturalAudioProcessorEditor::buildContextMenu (int learnIdx)
     midi.addSeparator();
     NineHandsWindow::addMidiFootswitchMode (midi, ! proc.midiFsMomentary.load());
     m.addSubMenu ("MIDI", midi);
+    NineHandsMenu::addItem (m, 1300, "Tempo Sync (DAW)", icoSettings, true, proc.tempoSync.load());
     m.addSeparator();
 
     const char* names[kNumSizes] = { "60 %", "75 %", "100 %" };
@@ -803,6 +834,13 @@ void TexturalAudioProcessorEditor::showMenu (int learnIdx)
             pr.learnTarget.store (pr.learnTarget.load() == r - 1000 ? -1 : r - 1000);
         else if (r >= 1100 && r < 1100 + TexturalAudioProcessor::kNumLearn) pr.ccAssign[r - 1100].store (-1);
         else if (r == 1200) pr.learnTarget.store (-1);
+        else if (r == 1300)
+        {
+            pr.tempoSync = ! pr.tempoSync.load();
+            ed.showMessage (pr.tempoSync.load() ? (pr.hostBpm.load() > 0.0f ? "TEMPO SYNC ON · " + String (pr.hostBpm.load(), 1) + " BPM"
+                                                                             : String ("TEMPO SYNC ON · NO DAW TEMPO"))
+                                                : String ("TEMPO SYNC OFF"));
+        }
         else if (r == 1201) { pr.learnTarget.store (-1); pr.resetMidiMap(); }
     });
 }
@@ -823,16 +861,26 @@ void TexturalAudioProcessorEditor::drawLed (Graphics& g, Point<float> c, const I
 {
     const float hs = layout::ledS * 0.5f;
     const Rectangle<float> r (c.x - hs, c.y - hs, hs * 2.0f, hs * 2.0f);
+    // version reduite a la taille physique si elle existe (meme couleur : on retrouve son indice)
+    auto cached = [this] (const Image& im, bool isOn) -> const Image&
+    {
+        for (int k = 0; k < cNumLed; ++k)
+        {
+            if (isOn  && im == ledOn[k]  && ledOnC[k].isValid())  return ledOnC[k];
+            if (! isOn && im == ledOff[k] && ledOffC[k].isValid()) return ledOffC[k];
+        }
+        return im;
+    };
     g.setOpacity (1.0f);
-    g.drawImage (off, r);
-    if (amt > 0.003f) { g.setOpacity (amt); g.drawImage (on, r); g.setOpacity (1.0f); }
+    g.drawImage (cached (off, false), r);
+    if (amt > 0.003f) { g.setOpacity (amt); g.drawImage (cached (on, true), r); g.setOpacity (1.0f); }
 }
 
-// potard : corps periodique (10 crans -> 36 images sur 36 degres) + index qui tourne, toujours net
+// potard : corps periodique (10 crans -> 36 images sur 36 degres) + index qui tourne avec lui ;
+// images reduites a la taille physique par le timer (bords nets), sans flou de mouvement
 void TexturalAudioProcessorEditor::drawKnob (Graphics& g, int i, float angle)
 {
     const int t = i == 4 ? 1 : 0;
-    const Image& strip = knobStrip[t];
     const int px = layout::knobPx, nf = layout::knobFrames;
     const float s = layout::knobS;
     const auto c = layout::knobPos[i];
@@ -841,28 +889,25 @@ void TexturalAudioProcessorEditor::drawKnob (Graphics& g, int i, float angle)
     const float ff = m / kCran * (float) nf;
     const int f0 = (int) ff % nf, f1 = (f0 + 1) % nf;
     const float fr = ff - std::floor (ff);
+    const bool cached = knobCache[t][0].isValid();
     auto draw = [&] (int idx, float op)
     {
         if (op <= 0.003f) return;
-        // une image de la bande verticale, sans copie : bande entiere transformee, decoupee a la case du potard
+        g.setOpacity (op);
+        if (cached) { g.drawImage (knobCache[t][idx], dst); return; }
         Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (dst.getSmallestIntegerContainer());
-        g.setOpacity (op);
         const float k = s / (float) px;
-        g.drawImageTransformed (strip, AffineTransform::translation (0.0f, (float) (-idx * px)).scaled (k).translated (dst.getX(), dst.getY()));
+        g.drawImageTransformed (knobStrip[t], AffineTransform::translation (0.0f, (float) (-idx * px)).scaled (k).translated (dst.getX(), dst.getY()));
     };
-    // image nette (fondu entre deux positions voisines pour un mouvement continu)
+    // fondu entre deux positions voisines : mouvement continu
     draw (f0, 1.0f);
     draw (f1, fr);
     g.setOpacity (1.0f);
-    // index (creme) : tourne avec le potard
-    const Image& ind = knobIndex[t];
-    const float k = s / (float) px;
-    auto placeAt = [&] (float aDeg)
-    {
-        return AffineTransform::translation (-px * 0.5f, -px * 0.5f).scaled (k).rotated (degreesToRadians (aDeg)).translated (c.x, c.y);
-    };
-    g.drawImageTransformed (ind, placeAt (angle));
+    const Image& ind = indexCache[t].isValid() ? indexCache[t] : knobIndex[t];
+    const float ip = (float) ind.getWidth();
+    g.drawImageTransformed (ind, AffineTransform::translation (-ip * 0.5f, -ip * 0.5f).scaled (s / ip)
+                                                 .rotated (degreesToRadians (angle)).translated (c.x, c.y));
 }
 
 void TexturalAudioProcessorEditor::drawPill (Graphics& g)
@@ -915,6 +960,7 @@ void TexturalAudioProcessorEditor::paint (Graphics& g)
 {
     lastPaintMs = nowMs();
     repaintAskedMs = 0.0;
+    paintPhys = g.getInternalContext().getPhysicalPixelScaleFactor();   // lecture seule : le timer reconstruit les caches
     g.fillAll (Colour (0xff111112));
     if (bgCache.isValid())
     {
@@ -944,7 +990,7 @@ void TexturalAudioProcessorEditor::paint (Graphics& g)
     drawLed (g, layout::ledPos, ledOff[cBlue], ledOn[cBlue], st);
 
     for (int i = 0; i < 6; ++i)
-        drawKnob (g, i, anglesInit ? shownAngle[i] : kKnobA0 + (kKnobA1 - kKnobA0) * knobValue (layer, i));
+        drawKnob (g, i, kKnobA0 + (kKnobA1 - kKnobA0) * knobValue (layer, i));
 
     // footswitch enfonce : bouton assombri tant qu'on appuie (fonctionnement d'Echoflex)
     if (pressedHit == Hit::Footswitch)

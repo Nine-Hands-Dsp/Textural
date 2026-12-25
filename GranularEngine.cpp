@@ -7,17 +7,40 @@ namespace
     constexpr int    kGuard         = 4;     // samples kept between read and write heads
 }
 
+void GranularEngine::LowPass8::design (double fc, double sampleRate)
+{
+    // 8th-order Butterworth = 4 biquads (bilinear transform, pre-warped)
+    const double w = std::tan (juce::MathConstants<double>::pi * fc / sampleRate);
+    for (int k = 0; k < 4; ++k)
+    {
+        const double q = 1.0 / (2.0 * std::cos (juce::MathConstants<double>::pi * (2.0 * k + 1.0) / 16.0));
+        const double n = 1.0 / (1.0 + w / q + w * w);
+        auto& b = s[k];
+        b.b0 = (float) (w * w * n); b.b1 = 2.0f * b.b0; b.b2 = b.b0;
+        b.a1 = (float) (2.0 * (w * w - 1.0) * n);
+        b.a2 = (float) ((1.0 - w / q + w * w) * n);
+        b.reset();
+    }
+}
+
 void GranularEngine::prepare (double sampleRate, int)
 {
     sr = sampleRate;
+    rs = (float) (44100.0 / sr);
     bufLen = (int) (kBufferSeconds * sr);
-    bufL.assign ((size_t) bufLen, 0.0f);
-    bufR.assign ((size_t) bufLen, 0.0f);
-    for (auto& l : layers)
+    for (int b = 0; b < kBands; ++b)
     {
-        l.L.assign ((size_t) (kLayerSeconds * sr), 0.0f);
-        l.R.assign ((size_t) (kLayerSeconds * sr), 0.0f);
+        bufL[b].assign ((size_t) bufLen, 0.0f);
+        bufR[b].assign ((size_t) bufLen, 0.0f);
+        for (auto& l : layers)
+        {
+            l.L[b].assign ((size_t) (kLayerSeconds * sr), 0.0f);
+            l.R[b].assign ((size_t) (kLayerSeconds * sr), 0.0f);
+        }
     }
+    // band 1 : grains up to one octave up, band 2 : up to two octaves up
+    aaL[1].design (0.205 * sr, sr); aaR[1].design (0.205 * sr, sr);
+    aaL[2].design (0.1025 * sr, sr); aaR[2].design (0.1025 * sr, sr);
     fA = 1.0f - std::exp (-1.0f / (0.0008f * (float) sr));
     fR = 1.0f - std::exp (-1.0f / (0.020f  * (float) sr));
     sA = 1.0f - std::exp (-1.0f / (0.050f  * (float) sr));
@@ -27,15 +50,19 @@ void GranularEngine::prepare (double sampleRate, int)
 
 void GranularEngine::reset()
 {
-    std::fill (bufL.begin(), bufL.end(), 0.0f);
-    std::fill (bufR.begin(), bufR.end(), 0.0f);
-    for (auto& g : grains) g.active = false;
-    for (auto& l : layers)
+    for (int b = 0; b < kBands; ++b)
     {
-        l.stage = Layer::Off; l.env = 0; l.recording = false; l.length = 0;
-        std::fill (l.L.begin(), l.L.end(), 0.0f);
-        std::fill (l.R.begin(), l.R.end(), 0.0f);
+        std::fill (bufL[b].begin(), bufL[b].end(), 0.0f);
+        std::fill (bufR[b].begin(), bufR[b].end(), 0.0f);
+        aaL[b].reset(); aaR[b].reset();
+        for (auto& l : layers)
+        {
+            std::fill (l.L[b].begin(), l.L[b].end(), 0.0f);
+            std::fill (l.R[b].begin(), l.R[b].end(), 0.0f);
+        }
     }
+    for (auto& g : grains) g.active = false;
+    for (auto& l : layers) { l.stage = Layer::Off; l.env = 0; l.recording = false; l.length = 0; l.copyPos = -1; }
     afRecording = afHasSegment = false;
     envFast = envSlow = 0; holdOff = 0; noiseFloor = 0.001f;
     spawnCounter = particleCounter = revCounter = 0; revNorm = 1.0f; revMix = 0.0f;
@@ -94,8 +121,8 @@ double GranularEngine::alignToPrevious (const Grain& fresh, int fadeLen, double 
         { any = true; n = juce::jmin (n, juce::jmax (fadeLen / 2, g.length - g.age)); }
     if (! any || n < 64) return 0.0;
 
-    const float* bL = fresh.source < 0 ? bufL.data() : layers[(size_t) fresh.source].L.data();
-    const int    bl = fresh.source < 0 ? bufLen      : (int) layers[(size_t) fresh.source].L.size();
+    const float* bL = src (fresh.source, fresh.band, 0);
+    const int    bl = srcLen (fresh.source);
 
     const int step = juce::jmax (3, n / 256);
     float ref[256], wnew[256];
@@ -109,7 +136,7 @@ double GranularEngine::alignToPrevious (const Grain& fresh, int fadeLen, double 
             const int age = g.age + k * step;
             if (age >= g.length) break;
             ref[k] += window ((float) age / (float) g.length, g.taper, false)
-                      * hermite (bL, bl, g.pos + g.inc * (double) (k * step));
+                      * hermite (src (g.source, g.band, 0), bl, g.pos + g.inc * (double) (k * step));
         }
     }
     double refE = 0;
@@ -198,6 +225,8 @@ void GranularEngine::spawnGrain (const EngineParams& p, int source, double regio
     g->taper        = juce::jlimit (0.2f, 0.5f, 1.0f - 1.0f / density);
     g->equalPower   = rev;
     g->amp          = 1.0f;
+    g->band         = bandFor (rate);
+    g->fade         = 1.0f; g->fadeStep = 0.0f;
 
     // sparse clouds (where each cross-fade is audible): align the new grain's phase
     if (density < 4.5f)
@@ -245,6 +274,7 @@ void GranularEngine::spawnParticle (const EngineParams& p)
         if (n == 0) return;
         source = cand[(int) (rnd() * (float) n) % n];
         lo = 0; hi = (double) layers[(size_t) source].length;
+        if (layers[(size_t) source].copyPos >= 0) return;
     }
     else if (p.mode == Mode::AutoFreeze && afHasSegment)
     {
@@ -281,6 +311,8 @@ void GranularEngine::spawnParticle (const EngineParams& p)
     g->gR = std::sin (a) * 1.41421356f;
     g->amp = 0.5f;
     g->stream = 2;
+    g->band = bandFor (rate);
+    g->fade = 1.0f; g->fadeStep = 0.0f;
 }
 
 //------------------------------------------------------------------------------
@@ -315,6 +347,8 @@ void GranularEngine::spawnReverseChunk (const EngineParams& p, double regionStar
     g->taper  = 0.2f;
     g->equalPower = false;
     g->amp    = 1.0f;
+    g->band   = bandFor (rate);
+    g->fade   = 1.0f; g->fadeStep = 0.0f;
     g->stereoOffset = p.stereo ? (double) (rnd() * 0.002f * (float) sr) : 0.0;
     if (p.stereo)
     {
@@ -342,7 +376,7 @@ bool GranularEngine::detectOnset (float x)
     const float a = std::abs (x);
     envFast += (a > envFast ? fA : fR) * (a - envFast);
     envSlow += (a > envSlow ? sA : sR) * (a - envSlow);
-    noiseFloor += (envSlow < noiseFloor ? 0.002f : 0.000002f) * (envSlow - noiseFloor);
+    noiseFloor += (envSlow < noiseFloor ? 0.002f : 0.000002f) * rs * (envSlow - noiseFloor);
     if (holdOff > 0) { --holdOff; return false; }
     if (envFast > juce::jmax (0.0025f, noiseFloor * 4.0f) && envFast > envSlow * 1.7f + 0.0006f)
     {
@@ -359,16 +393,16 @@ void GranularEngine::onsetDetected (const EngineParams& p)
         afRecording = true;
         afRecStart  = writePos;
         afRecCount  = 0;
-        afRecLen    = (int) (juce::jlimit (0.05f, 2.0f, Map::timeSeconds (p.time, Mode::Delay)) * sr);
+        afRecLen    = (int) (juce::jlimit (0.05f, 2.0f, p.timeSec > 0.0f ? p.timeSec : Map::timeSeconds (p.time, Mode::Delay)) * sr);
     }
     else if (p.mode == Mode::Layers)
     {
         if (p.freeze) return;
         Layer* slot = nullptr;
-        for (auto& l : layers) if (l.stage == Layer::Off && ! l.recording) { slot = &l; break; }
+        for (auto& l : layers) if (l.stage == Layer::Off && ! l.recording && l.copyPos < 0) { slot = &l; break; }
         if (slot == nullptr)
             for (auto& l : layers)
-                if (! l.recording && (slot == nullptr || l.order < slot->order)) slot = &l;
+                if (! l.recording && l.copyPos < 0 && (slot == nullptr || l.order < slot->order)) slot = &l;
         if (slot == nullptr) return;
 
         if (slot->stage != Layer::Off) slot->stage = Layer::Release;
@@ -388,14 +422,52 @@ void GranularEngine::process (const float* inLp, const float* inRp, const float*
 {
     if (p.mode != lastMode)
     {
+        // the grains of the previous mode fade out in 20 ms (no click), new ones start at once
         afRecording = afHasSegment = false;
-        for (auto& l : layers) { l.stage = Layer::Off; l.recording = false; l.env = 0; }
-        for (auto& g : grains) g.active = false;
+        for (auto& l : layers)
+        {
+            l.recording = false; l.copyPos = -1;
+            if (l.stage != Layer::Off) l.stage = Layer::Release;
+        }
+        const float step = 1.0f / (0.020f * (float) sr);
+        for (auto& g : grains) if (g.active && g.fadeStep <= 0.0f) g.fadeStep = step;
         lastMode = p.mode;
     }
 
+    // Layers : a finished recording is copied into its voice over a few blocks (no CPU peak)
+    {
+        const int budget = juce::jmax (2048, numSamples * 12);
+        for (int li = 0; li < kLayers; ++li)
+        {
+            auto& l = layers[(size_t) li];
+            if (l.copyPos < 0) continue;
+            if (l.copyPos == 0) for (auto& g : grains) if (g.source == li) g.active = false;
+            const int n = juce::jmin (l.recLen, (int) l.L[0].size());
+            const int end = juce::jmin (n, l.copyPos + budget);
+            for (int b = 0; b < kBands; ++b)
+            {
+                const float* sL = bufL[(size_t) b].data();
+                const float* sR = bufR[(size_t) b].data();
+                float* dL = l.L[(size_t) b].data();
+                float* dR = l.R[(size_t) b].data();
+                int idx = (l.recStart + l.copyPos) % bufLen; if (idx < 0) idx += bufLen;
+                for (int k = l.copyPos; k < end; ++k)
+                {
+                    dL[k] = sL[idx]; dR[k] = sR[idx];
+                    if (++idx >= bufLen) idx = 0;
+                }
+            }
+            l.copyPos = end;
+            if (end >= n)
+            {
+                l.copyPos = -1; l.length = n;
+                l.stage = Layer::Attack; l.env = 0; l.spawnCounter = 0;
+            }
+        }
+    }
+
     holdSeconds = p.mode == Mode::Layers ? 0.22f : 0.12f;
-    const float timeTarget   = Map::timeSeconds (p.time, Mode::Delay);
+    const float timeTarget   = p.timeSec > 0.0f ? p.timeSec : Map::timeSeconds (p.time, Mode::Delay);
     const float fb           = p.mode == Mode::Layers ? 0.0f : Map::feedback (p.regen);
     const float fbDelay      = fb * (1.0f - p.regenMix);
     const float fbGrain      = fb * p.regenMix;
@@ -436,8 +508,8 @@ void GranularEngine::process (const float* inLp, const float* inRp, const float*
         if (! p.inputMuted && detectOnset (0.5f * (inL + inR)))
             onsetDetected (p);
 
-        timeSmooth += 0.0004f * (timeTarget - timeSmooth);
-        normGain   += 0.0005f * (targetN - normGain);
+        timeSmooth += 0.0004f * rs * (timeTarget - timeSmooth);
+        normGain   += 0.0005f * rs * (targetN - normGain);
 
         //--------------------------------------------------------------- record
         bool writing = true;
@@ -453,8 +525,8 @@ void GranularEngine::process (const float* inLp, const float* inRp, const float*
                 const double wow = (double) (p.vibDepth * 0.0025f * (float) sr
                                              * (0.5f + 0.5f * std::sin (juce::MathConstants<float>::twoPi * wowPhase)));
                 const double rp = (double) writePos - (double) timeSmooth * sr - wow;
-                float dl = hermite (bufL.data(), bufLen, rp);
-                float dr = hermite (bufR.data(), bufLen, rp);
+                float dl = hermite (bufL[0].data(), bufLen, rp);
+                float dr = hermite (bufR[0].data(), bufLen, rp);
                 if (p.stereo) std::swap (dl, dr);                        // ping-pong
                 float fl = fbDelay * dl + fbGrain * fbPrevL;
                 float fr = fbDelay * dr + fbGrain * fbPrevR;
@@ -462,13 +534,18 @@ void GranularEngine::process (const float* inLp, const float* inRp, const float*
                 fbHpL += hpC * (fbLpL - fbHpL); fbHpR += hpC * (fbLpR - fbHpR);
                 fl = fbLpL - fbHpL;  fr = fbLpR - fbHpR;
                 const float pk = juce::jmax (std::abs (fl), std::abs (fr));
-                fbEnv += (pk > fbEnv ? 0.004f : 0.00005f) * (pk - fbEnv);
+                fbEnv += (pk > fbEnv ? 0.004f : 0.00005f) * rs * (pk - fbEnv);
                 const float fbg = fbEnv > 0.35f ? 0.35f / fbEnv : 1.0f;
                 wl += softClip (fl * fbg);
                 wr += softClip (fr * fbg);
             }
-            bufL[(size_t) writePos] = wl;
-            bufR[(size_t) writePos] = wr;
+            bufL[0][(size_t) writePos] = wl;
+            bufR[0][(size_t) writePos] = wr;
+            for (int b = 1; b < kBands; ++b)          // band-limited copies for the grains pitched up
+            {
+                bufL[(size_t) b][(size_t) writePos] = aaL[b].tick (wl);
+                bufR[(size_t) b][(size_t) writePos] = aaR[b].tick (wr);
+            }
             if (++writePos >= bufLen) writePos = 0;
         }
 
@@ -516,16 +593,8 @@ void GranularEngine::process (const float* inLp, const float* inRp, const float*
                 auto& l = layers[(size_t) li];
                 if (l.recording && ++l.recCount >= l.recLen)
                 {
-                    for (auto& g : grains) if (g.source == li) g.active = false;
-                    const int n = juce::jmin (l.recLen, (int) l.L.size());
-                    for (int k = 0; k < n; ++k)
-                    {
-                        int idx = (l.recStart + k) % bufLen; if (idx < 0) idx += bufLen;
-                        l.L[(size_t) k] = bufL[(size_t) idx];
-                        l.R[(size_t) k] = bufR[(size_t) idx];
-                    }
-                    l.length = n; l.recording = false;
-                    l.stage = Layer::Attack; l.env = 0; l.spawnCounter = 0;
+                    l.recording = false;
+                    l.copyPos = 0;            // copied at the start of the next blocks
                 }
 
                 switch (l.stage)
@@ -536,7 +605,7 @@ void GranularEngine::process (const float* inLp, const float* inRp, const float*
                     case Layer::Off: break;
                 }
 
-                if ((l.stage == Layer::Attack || l.stage == Layer::Sustain) && l.length > 0
+                if ((l.stage == Layer::Attack || l.stage == Layer::Sustain) && l.length > 0 && l.copyPos < 0
                     && (l.spawnCounter -= 1.0) <= 0.0)
                 {
                     // grains scattered over the body of the note (skip the pick transient)
@@ -579,21 +648,11 @@ void GranularEngine::process (const float* inLp, const float* inRp, const float*
         for (auto& g : grains)
         {
             if (! g.active) continue;
-            float w = window ((float) g.age / (float) g.length, g.taper, g.equalPower && ! sparse) * g.amp;
-            float smpL, smpR;
-            if (g.source < 0)
-            {
-                smpL = hermite (bufL.data(), bufLen, g.pos);
-                smpR = hermite (bufR.data(), bufLen, g.pos - g.stereoOffset);
-            }
-            else
-            {
-                auto& l = layers[(size_t) g.source];
-                const int ll = (int) l.L.size();
-                smpL = hermite (l.L.data(), ll, g.pos);
-                smpR = hermite (l.R.data(), ll, g.pos - g.stereoOffset);
-                w *= l.env * 1.15f;
-            }
+            float w = window ((float) g.age / (float) g.length, g.taper, g.equalPower && ! sparse) * g.amp * g.fade;
+            const int len = srcLen (g.source);
+            const float smpL = hermite (src (g.source, g.band, 0), len, g.pos);
+            const float smpR = hermite (src (g.source, g.band, 1), len, g.pos - g.stereoOffset);
+            if (g.source >= 0) w *= layers[(size_t) g.source].env * 1.15f;
             float oL, oR;
             if (p.stereo) { oL = smpL * w * g.gL; oR = smpR * w * g.gR; }
             else          { oL = oR = 0.5f * (smpL + smpR) * w; }
@@ -607,11 +666,12 @@ void GranularEngine::process (const float* inLp, const float* inRp, const float*
 
             g.pos += g.inc;
             if (++g.age >= g.length) g.active = false;
+            if (g.fadeStep > 0.0f && (g.fade -= g.fadeStep) <= 0.0f) g.active = false;
         }
 
         if (sparse)   // phase-aligned overlap-add: normalise by the window sum -> constant level
         {
-            olaNorm += 0.02f * (1.0f / juce::jmax (0.35f, wsum) - olaNorm);
+            olaNorm += 0.02f * rs * (1.0f / juce::jmax (0.35f, wsum) - olaNorm);
             sumL *= olaNorm; sumR *= olaNorm;
         }
         else
@@ -623,8 +683,8 @@ void GranularEngine::process (const float* inLp, const float* inRp, const float*
 
         // REVERSE: blend the backwards guitar with the grains (REVERSE RANDOM = 10..100 %)
         const float revTarget = reverseStreamActive (p) ? Map::reverseProbability (p.reverseRnd) : 0.0f;
-        revMix  += 0.0004f * (revTarget - revMix);
-        revNorm += 0.02f * (1.0f / juce::jmax (0.35f, rvW) - revNorm);
+        revMix  += 0.0004f * rs * (revTarget - revMix);
+        revNorm += 0.02f * rs * (1.0f / juce::jmax (0.35f, rvW) - revNorm);
         if (revMix > 0.0005f || rvW > 0.0f)
         {
             const float gR = std::sqrt (juce::jlimit (0.0f, 1.0f, revMix));

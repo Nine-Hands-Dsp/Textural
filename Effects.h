@@ -40,14 +40,14 @@ struct SVF
 class DualFilter
 {
 public:
-    void prepare (double sampleRate) { sr = (float) sampleRate; reset(); smoothed = 0.5f; }
+    void prepare (double sampleRate) { sr = (float) sampleRate; rs = (float) (44100.0 / sampleRate); reset(); smoothed = 0.5f; }
     void reset() { for (auto& c : st) for (auto& f : c) f.reset(); }
 
     void setKnob (float k) { target = k; }
 
     void process (float& l, float& r)
     {
-        smoothed += 0.0015f * (target - smoothed);
+        smoothed += 0.0015f * rs * (target - smoothed);
         if (++counter >= 16) { counter = 0; update(); }
         if (flat) return;
         l = run (0u, l);
@@ -76,7 +76,7 @@ private:
     }
 
     std::array<std::array<SVF, 2>, 2> st;
-    float sr = 44100, target = 0.5f, smoothed = 0.5f;
+    float sr = 44100, rs = 1.0f, target = 0.5f, smoothed = 0.5f;
     bool flat = true, isHP = false;
     int counter = 0;
 };
@@ -88,6 +88,7 @@ public:
     void prepare (double sampleRate)
     {
         sr = (float) sampleRate;
+        rs = (float) (44100.0 / sampleRate);
         size = (int) (sr * 0.03f) + 4;
         buf[0].assign ((size_t) size, 0.0f);
         buf[1].assign ((size_t) size, 0.0f);
@@ -99,7 +100,7 @@ public:
 
     void process (float& l, float& r)
     {
-        depth += 0.0008f * (depthT - depth);
+        depth += 0.0008f * rs * (depthT - depth);
         buf[0][(size_t) w] = l;
         buf[1][(size_t) w] = r;
         if (depth > 0.01f)
@@ -126,7 +127,7 @@ private:
     }
 
     std::vector<float> buf[2];
-    float sr = 44100, rate = 1, depth = 0, depthT = 0, phase = 0;
+    float sr = 44100, rs = 1.0f, rate = 1, depth = 0, depthT = 0, phase = 0;
     int size = 1, w = 0;
 };
 
@@ -163,7 +164,7 @@ struct AllPass
 };
 
 //==============================================================================
-//  Stereo diffuser (all-pass network, "reverb without a tail", like Clouds):
+//  Stereo diffuser (all-pass network, a "reverb without a tail"):
 //  smears grain edges into a smooth, blurred texture.
 //==============================================================================
 class Diffuser
@@ -191,12 +192,12 @@ private:
 };
 
 //==============================================================================
-//  Plate reverb after Jon Dattorro, "Effect Design Part 1" (JAES 1997):
-//  input band-limiting + 4 input diffusers + figure-of-eight modulated tank.
+//  Plate reverb: input band-limiting + 4 input diffusers + figure-of-eight
+//  modulated tank.
 //  Modulation keeps long tails lush and free of metallic ringing; the decay
 //  goes from short rooms to an infinite "hold" at the top of the range.
 //==============================================================================
-class FDNReverb   // (kept name for the processor) -> Dattorro plate
+class FDNReverb   // (kept name for the processor) -> modulated plate
 {
 public:
     void prepare (double sampleRate)

@@ -95,6 +95,32 @@ namespace Map
     inline float vibratoHz (float k)             { return 0.1f * std::pow (100.0f, k); }
     inline float vibratoMs (float k)             { return 6.0f * k * k; }
     inline float outputDb (float k)              { return (k - 0.5f) * 24.0f; }
+
+    // TEMPO SYNC : TIME moves through the note values of the DAW tempo that fit in 50 ms .. 2 s
+    struct Division { const char* name; float beats; };
+    inline const Division* divisions (int& n)
+    {
+        static const Division d[] = { { "1/32", 0.125f }, { "1/16T", 1.0f / 6.0f }, { "1/16", 0.25f }, { "1/8T", 1.0f / 3.0f },
+                                      { "1/16D", 0.375f }, { "1/8", 0.5f }, { "1/4T", 2.0f / 3.0f }, { "1/8D", 0.75f },
+                                      { "1/4", 1.0f }, { "1/2T", 4.0f / 3.0f }, { "1/4D", 1.5f }, { "1/2", 2.0f },
+                                      { "1/2D", 3.0f }, { "1/1", 4.0f } };
+        n = (int) (sizeof (d) / sizeof (d[0]));
+        return d;
+    }
+    // returns the delay in seconds (0 if no valid tempo) and the name of the note value
+    inline float syncSeconds (float k, double bpm, const char** name = nullptr)
+    {
+        if (bpm < 20.0 || bpm > 400.0) return 0.0f;
+        int n = 0; const auto* d = divisions (n);
+        const float beat = (float) (60.0 / bpm);
+        int lo = -1, hi = -1;
+        for (int i = 0; i < n; ++i)
+            if (d[i].beats * beat >= 0.05f && d[i].beats * beat <= 2.0f) { if (lo < 0) lo = i; hi = i; }
+        if (lo < 0) return 0.0f;
+        const int idx = juce::jlimit (lo, hi, lo + (int) std::floor (juce::jlimit (0.0f, 0.9999f, k) * (float) (hi - lo + 1)));
+        if (name != nullptr) *name = d[idx].name;
+        return d[idx].beats * beat;
+    }
 }
 
 //==============================================================================

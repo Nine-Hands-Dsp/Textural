@@ -43,7 +43,32 @@ int main (int argc, char** argv)
     for (int m = 0; m < 3; ++m)
         shot (out, "mode" + String (m), 900, 2.0f, [m] (TexturalAudioProcessor& p, TexturalAudioProcessorEditor&) { setP (p, PID::mode, (float) m); });
     shot (out, "reverse", 900, 2.0f, [] (TexturalAudioProcessor& p, TexturalAudioProcessorEditor&) { setP (p, PID::reverse, 1.0f); });
-    for (int pr = 1; pr <= 9; ++pr)
+    for (int pr = 1; pr <= TexturalAudioProcessor::kLastPreset; ++pr)
         shot (out, "p" + String (pr), 900, 2.0f, [pr] (TexturalAudioProcessor& p, TexturalAudioProcessorEditor&) { p.selectPreset (pr); });
+
+    // presets.json (lu par tools/manual.py) : valeurs et textes de la ligne d'etat de chaque preset d'usine
+    {
+        TexturalAudioProcessor p;
+        Array<var> all;
+        for (int pr = 1; pr <= TexturalAudioProcessor::kLastPreset; ++pr)
+        {
+            if (TexturalAudioProcessor::isLive (pr)) continue;
+            p.selectPreset (pr);
+            auto* o = new DynamicObject();
+            o->setProperty ("slot", pr);
+            o->setProperty ("name", p.presetName (pr));
+            auto* v = new DynamicObject();
+            for (auto* prm : p.getParameters())
+                if (auto* rp = dynamic_cast<RangedAudioParameter*> (prm))
+                {
+                    if (isGlobalSetting (rp->paramID)) continue;
+                    Array<var> pair; pair.add (rp->getValue()); pair.add (p.describe (rp->paramID));
+                    v->setProperty (rp->paramID, pair);
+                }
+            o->setProperty ("v", var (v));
+            all.add (var (o));
+        }
+        out.getChildFile ("presets.json").replaceWithText (JSON::toString (var (all)));
+    }
     return 0;
 }

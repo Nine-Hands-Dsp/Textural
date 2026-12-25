@@ -33,7 +33,7 @@ public:
     double getTailLengthSeconds() const override           { return 20.0; }
 
     static constexpr int kExtraPreset = 9;                 // first DAW / menu-only preset (Slow Attack Soundtrack)
-    static constexpr int kLastPreset  = 9;                 // last one
+    static constexpr int kLastPreset  = 11;                // last one (Stutter Pad, Sub Octave Ripple)
     static constexpr int kLivePreset  = 2;                 // pedal position 2 = Live mode
     static bool isLive (int i) { return i == 0 || i == kLivePreset; }
     // DAW program list: 0..7 = pedal positions 1..8 (Live appears once, as "2 Live"), 8 = extra preset
@@ -104,6 +104,9 @@ public:
     std::atomic<bool> midiFsMomentary { false };   // footswitch MIDI : false = latching (127 on / 0 off), true = bascule a chaque appui
     int prevBypassCC = 0;
     std::atomic<int> glowPct { 100 };     // Glow : intensite des halos des LEDs (25 / 50 / 75 / 100 %)
+    std::atomic<bool>  tempoSync { false };      // TIME follows the DAW tempo (note values)
+    std::atomic<float> hostBpm { 0.0f };         // last tempo read from the DAW (0 = none)
+    bool syncActive() const { return tempoSync.load() && hostBpm.load() > 0.0f && currentMode() != Mode::Layers; }
     bool isFrozen() const       { return engine.frozen.load(); }
     int  activeLayers() const   { return engine.layersActive.load(); }
 
@@ -167,7 +170,7 @@ private:
     FDNReverb      preReverb;       // reverse reverb: plate before the reversed grains
     Diffuser       diffuser;
     juce::AudioBuffer<float> wetBuffer, recBuffer;
-    float dcL = 0, dcR = 0, dcXL = 0, dcXR = 0, lpL = 0, lpR = 0, lpCoef = 0.8f;
+    float dcL = 0, dcR = 0, dcXL = 0, dcXR = 0, lpL = 0, lpR = 0, lpCoef = 0.8f, dcCoef = 0.9995f, rs = 1.0f;
     juce::SmoothedValue<float> preAmt, diffAmt;
     juce::SmoothedValue<float> wetG, dryG, rvMix, outGain;
     float engageFade = 1.0f, wetEnv = 0.0f;

@@ -3,7 +3,7 @@
 #include "Parameters.h"
 
 //==============================================================================
-//  8 factory presets: 1-4 = green LEDs, 5-8 = red LEDs.
+//  8 factory presets: 1-4 = green LEDs, 5-8 = red LEDs, then 3 more (menu / DAW only).
 //  Values are in "real" units: 0..1 for knobs, 0/1 for switches, index for MODE.
 //==============================================================================
 struct FactoryPreset
@@ -44,6 +44,10 @@ inline const std::vector<FactoryPreset>& factoryPresets()
         // ------------------------------------------------- EXTRA (9) - not on the pedal slots
         { "Slow Attack Soundtrack",   // slowly evolving pad with random octave blips (DAW / menu only)
           { { PID::mode, 2.0f }, { PID::time, 0.68989f }, { PID::size, 0.57486f }, { PID::overlap, 0.84981f }, { PID::regen, 0.90809f }, { PID::pitch, 0.34567f }, { PID::mix, 0.38f }, { PID::reverse, 0.0f }, { PID::timeRnd, 0.0f }, { PID::sizeRnd, 0.25f }, { PID::overlapRnd, 0.3f }, { PID::regenMix, 0.5f }, { PID::pitchRnd, 0.5f }, { PID::reverseRnd, 0.5f }, { PID::reverbMix, 0.55f }, { PID::reverbDecay, 0.85f }, { PID::cutoff, 0.45f }, { PID::quantize, 1.0f }, { PID::vibRate, 0.2f }, { PID::vibDepth, 0.08f } } },
+        { "Stutter Pad",   // short slices re-fired in rhythm (glitch), held together by the reverb
+          { { PID::mode, 0.0f }, { PID::time, 0.42f }, { PID::size, 0.16f }, { PID::overlap, 0.52f }, { PID::regen, 0.45f }, { PID::pitch, 0.5f }, { PID::mix, 0.55f }, { PID::reverse, 0.0f }, { PID::timeRnd, 0.8f }, { PID::sizeRnd, 0.35f }, { PID::overlapRnd, 0.55f }, { PID::regenMix, 0.6f }, { PID::pitchRnd, 0.0f }, { PID::reverseRnd, 0.5f }, { PID::reverbMix, 0.38f }, { PID::reverbDecay, 0.68f }, { PID::cutoff, 0.53f }, { PID::quantize, 1.0f }, { PID::vibRate, 0.3f }, { PID::vibDepth, 0.0f } } },
+        { "Sub Octave Ripple",   // octave-down repeats that ripple and sink with the regeneration
+          { { PID::mode, 0.0f }, { PID::time, 0.5f }, { PID::size, 0.45f }, { PID::overlap, 0.62f }, { PID::regen, 0.55f }, { PID::pitch, 0.25f }, { PID::mix, 0.52f }, { PID::reverse, 0.0f }, { PID::timeRnd, 0.18f }, { PID::sizeRnd, 0.2f }, { PID::overlapRnd, 0.25f }, { PID::regenMix, 0.72f }, { PID::pitchRnd, 0.06f }, { PID::reverseRnd, 0.5f }, { PID::reverbMix, 0.32f }, { PID::reverbDecay, 0.66f }, { PID::cutoff, 0.42f }, { PID::quantize, 1.0f }, { PID::vibRate, 0.52f }, { PID::vibDepth, 0.22f } } },
     };
     return p;
 }
